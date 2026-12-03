@@ -13,8 +13,10 @@ import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.graphics.g2d.GlyphLayout;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.graphics.g2d.freetype.FreeTypeFontGenerator;
+import com.badlogic.gdx.graphics.glutils.FrameBuffer;
 import com.badlogic.gdx.graphics.glutils.ShapeRenderer;
 import com.badlogic.gdx.math.MathUtils;
+import com.badlogic.gdx.math.Matrix4;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.math.Vector3;
 import com.badlogic.gdx.utils.Align;
@@ -23,36 +25,39 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.zip.Deflater;
 
-/** Screens, input, camera, and turning rule events into sound, particles and text. */
+/** Screens, input, camera, lighting, and turning rule events into sound, particles and text. */
 public class HolyGhosted extends ApplicationAdapter {
-    enum Screen { TITLE, PLAY, PAUSED, SETTINGS }
+    enum Screen { TITLE, NIGHTS, INTRO, PLAY, PAUSED, SETTINGS, UNMASK }
 
+    static final String GAME_TITLE = "ST FRANCIS' REVENGE";
     static final String YELL = "DIDDLE DIDDLE, I WANT TO DIDDLE YOU!";
-    static final String[] FLOOR_NAMES = {"GROUND", "UPSTAIRS", "ATTIC"};
     static final String[] BONKS = {"BONK!", "SMASH!", "HAIL MARY!", "ON THE NOGGIN!", "CRACK!", "BLESS YOU!", "AMEN!"};
 
     final String[] args;
-    boolean solo, autoplay; String shotFile; float shotAt = -1; int fast = 1; long seedArg = -1;
+    boolean solo, autoplay, skipIntro; String shotFile; float shotAt = -1; int fast = 1; long seedArg = -1; int startNightArg = 1; int startRoundArg;
+    String sceneArg;
 
     Screen screen = Screen.TITLE, settingsReturn = Screen.TITLE;
-    Save save; Sfx sfx;
+    Save save; Sfx sfx; Scenes scenes;
     SpriteBatch batch; ShapeRenderer sr;
     OrthographicCamera worldCam, uiCam; ExtendViewport worldVp, uiVp;
     BitmapFont f18, f26, f46, f110;
-    Texture face, vignette;
+    Texture face, moatFace, vignette, lightDot;
+    FrameBuffer lightFbo;
     final GlyphLayout gl = new GlyphLayout();
+    final Matrix4 screenProj = new Matrix4();
 
     House h; House demo; Bot autoBot, demoBot;
+    boolean endless; int storyNight = 1, round = 1;
     final House.Input in = new House.Input();
     int pending;
     float acc, time, freezeT, shake, flash, redFlash, lightningT = 6, thunderDelay = -1;
-    float yellT, screamBubbleT, stepT, fStepT, bannerT, hintT;
+    float yellT, screamBubbleT, stepT, fStepT, bannerT, hintT, introCardT, bellSwing;
+    boolean escapeFired;
     String banner = ""; Color bannerColor = new Color(Color.WHITE);
     boolean savedResult;
     final Vector2 camPos = new Vector2();
     final float[] headOut = new float[4];
-
-    // ghost animation: 0 none, 1 rising to smite him, 2 fleeing to another vase
     int ghostMode; float gx, gy, gt;
 
     static class Part { float x, y, vx, vy, life, max, size, grav; Color c = new Color(); boolean square; }
@@ -60,7 +65,7 @@ public class HolyGhosted extends ApplicationAdapter {
     final List<Part> parts = new ArrayList<>();
     final List<Floater> floaters = new ArrayList<>();
 
-    static class Btn { String label; float x, y, w, h; boolean hover; }
+    static class Btn { String label; float x, y, w, h; boolean hover, enabled = true; }
     final List<Btn> btns = new ArrayList<>();
     final Vector3 mouse = new Vector3();
 
@@ -70,6 +75,10 @@ public class HolyGhosted extends ApplicationAdapter {
             switch (args[i]) {
                 case "--solo" -> solo = true;
                 case "--autoplay" -> autoplay = true;
+                case "--skip-intro" -> skipIntro = true;
+                case "--night" -> startNightArg = Integer.parseInt(args[++i]);
+                case "--endless" -> startRoundArg = Integer.parseInt(args[++i]);
+                case "--scene" -> sceneArg = args[++i];
                 case "--shot" -> { shotFile = args[++i]; shotAt = Float.parseFloat(args[++i]); }
                 case "--fast" -> fast = Integer.parseInt(args[++i]);
                 case "--seed" -> seedArg = Long.parseLong(args[++i]);
@@ -79,7 +88,7 @@ public class HolyGhosted extends ApplicationAdapter {
     }
 
     @Override public void create() {
-        save = new Save(); sfx = new Sfx();
+        save = new Save(); sfx = new Sfx(); scenes = new Scenes(this);
         sfx.sfxVol = save.sound; sfx.musicVol = save.music;
         batch = new SpriteBatch(); sr = new ShapeRenderer();
         worldCam = new OrthographicCamera(); uiCam = new OrthographicCamera();
@@ -87,12 +96,22 @@ public class HolyGhosted extends ApplicationAdapter {
         FreeTypeFontGenerator gen = new FreeTypeFontGenerator(Gdx.files.internal("fonts/Poppins-Bold.ttf"));
         f18 = font(gen, 18, 0); f26 = font(gen, 26, 2); f46 = font(gen, 46, 3); f110 = font(gen, 110, 5);
         gen.dispose();
-        face = new Texture(Gdx.files.internal("sprites/face.png"), true);
-        face.setFilter(Texture.TextureFilter.MipMapLinearLinear, Texture.TextureFilter.Linear);
-        vignette = makeVignette();
+        face = tex("sprites/face.png"); moatFace = tex("sprites/moat.png");
+        vignette = radial(256, 0.55f, 0.92f, true);
+        lightDot = radial(128, 0, 1, false);
         if (save.fullscreen) Gdx.graphics.setFullscreenMode(Gdx.graphics.getDisplayMode());
         newDemo();
-        if (solo) startGame();
+        if (sceneArg != null) {
+            if (sceneArg.equals("intro")) { screen = Screen.INTRO; scenes.startIntro(); }
+            else if (sceneArg.equals("unmask")) { startNight(4); h.f.state = House.FState.KO; h.state = House.State.WON; screen = Screen.UNMASK; scenes.startUnmask(h); }
+        } else if (startRoundArg > 0) startEndless(startRoundArg, House.LIVES);
+        else if (solo) { if (startNightArg == 1 && !skipIntro) { screen = Screen.INTRO; scenes.startIntro(); } else startNight(startNightArg); }
+    }
+
+    Texture tex(String path) {
+        Texture t = new Texture(Gdx.files.internal(path), true);
+        t.setFilter(Texture.TextureFilter.MipMapLinearLinear, Texture.TextureFilter.Linear);
+        return t;
     }
 
     BitmapFont font(FreeTypeFontGenerator gen, int size, int border) {
@@ -103,27 +122,48 @@ public class HolyGhosted extends ApplicationAdapter {
         return f;
     }
 
-    Texture makeVignette() {
-        int n = 256; Pixmap pm = new Pixmap(n, n, Pixmap.Format.RGBA8888);
+    /** vignette: dark edges. light: white centre fading out. */
+    Texture radial(int n, float inner, float maxA, boolean vig) {
+        Pixmap pm = new Pixmap(n, n, Pixmap.Format.RGBA8888);
         for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) {
             float dx = (x - n / 2f) / (n / 2f), dy = (y - n / 2f) / (n / 2f);
-            float d = (float) Math.sqrt(dx * dx * 0.8f + dy * dy * 1.1f);
-            float a = MathUtils.clamp((d - 0.55f) / 0.75f, 0, 1);
-            pm.setColor(0.02f, 0, 0.04f, a * a * 0.92f); pm.drawPixel(x, y);
+            if (vig) {
+                float d = (float) Math.sqrt(dx * dx * 0.8f + dy * dy * 1.1f);
+                float a = MathUtils.clamp((d - inner) / 0.75f, 0, 1);
+                pm.setColor(0.02f, 0, 0.04f, a * a * maxA);
+            } else {
+                float d = (float) Math.sqrt(dx * dx + dy * dy);
+                float a = MathUtils.clamp(1 - d, 0, 1);
+                pm.setColor(1, 1, 1, a * a);
+            }
+            pm.drawPixel(x, y);
         }
         Texture t = new Texture(pm); t.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear); pm.dispose();
         return t;
     }
 
-    void newDemo() { demo = new House(MathUtils.random(1, 1_000_000)); demoBot = new Bot(0.95f, true, MathUtils.random(1000)); }
+    void newDemo() { demo = new House(Night.story(MathUtils.random(1, 4)), MathUtils.random(1, 1_000_000)); demoBot = new Bot(0.95f, true, MathUtils.random(1000)); }
 
-    void startGame() {
-        h = new House(seedArg >= 0 ? seedArg : MathUtils.random(1, 1_000_000));
+    long seed() { return seedArg >= 0 ? seedArg : MathUtils.random(1, 1_000_000); }
+
+    void startNight(int n) {
+        endless = false; storyNight = n;
+        begin(new House(Night.story(n), seed()));
+    }
+
+    void startEndless(int r, int lives) {
+        endless = true; round = r;
+        begin(new House(Night.endless(r), seed(), lives));
+    }
+
+    void begin(House house) {
+        h = house;
         autoBot = autoplay ? new Bot(0.9f, true, 3) : null;
-        parts.clear(); floaters.clear(); ghostMode = 0; savedResult = false;
-        acc = 0; freezeT = 0; shake = 0; redFlash = 0; yellT = 0; screamBubbleT = 0; hintT = 14;
+        parts.clear(); floaters.clear(); ghostMode = 0; savedResult = false; escapeFired = false;
+        acc = 0; freezeT = 0; shake = 0; redFlash = 0; yellT = 0; screamBubbleT = 0; hintT = h.night.number == 1 && !endless ? 16 : 0;
+        introCardT = 3.2f;
         camPos.set(h.p.x, h.floorY(h.p.floor) + 170);
-        showBanner("ST FRANCIS IS IN THE HOUSE", new Color(1f, 0.85f, 0.3f, 1), 2.5f);
+        bannerT = 0;
         screen = Screen.PLAY;
     }
 
@@ -140,9 +180,12 @@ public class HolyGhosted extends ApplicationAdapter {
 
         switch (screen) {
             case TITLE -> title(dt);
+            case NIGHTS -> nights(dt);
+            case INTRO -> { sfx.stopMusic(); if (scenes.intro(dt)) { sfx.stop("rain"); startNight(1); } }
             case PLAY -> play(dt);
-            case PAUSED -> { drawGame(h, true, dt); paused(); }
+            case PAUSED -> { drawGame(h, true, 0); paused(); }
             case SETTINGS -> { if (settingsReturn == Screen.PAUSED) drawGame(h, true, 0); else drawGame(demo, false, 0); settings(); }
+            case UNMASK -> scenes.unmask(dt);
         }
         flushButtons();
 
@@ -153,8 +196,8 @@ public class HolyGhosted extends ApplicationAdapter {
         }
     }
 
-    // ----------------------- title -----------------------
-    void title(float dt) {
+    // ----------------------- menus -----------------------
+    void demoTick(float dt) {
         sfx.music(false);
         acc += dt;
         House.Input din = new House.Input();
@@ -164,20 +207,46 @@ public class HolyGhosted extends ApplicationAdapter {
         }
         tickFx(dt, false);
         drawGame(demo, false, dt);
-        ui(() -> {
-            sr.setColor(0, 0, 0, 0.55f); sr.rect(uiVp.getWorldWidth() / 2 - 420, 160, 840, 470);
-        });
+    }
+
+    void title(float dt) {
+        demoTick(dt);
         float cx = uiVp.getWorldWidth() / 2;
+        ui(() -> { sr.setColor(0, 0, 0, 0.6f); sr.rect(cx - 460, 110, 920, 530); });
         batch.setProjectionMatrix(uiCam.combined); batch.begin();
+        f110.getData().setScale(0.78f);
         f110.setColor(1f, 0.85f, 0.3f, 1);
-        f110.draw(batch, "HOLY GHOSTED", cx - 400, 600, 800, Align.center, false);
+        f110.draw(batch, GAME_TITLE, cx - 460, 610, 920, Align.center, false);
+        f110.getData().setScale(1f);
         f26.setColor(0.85f, 0.8f, 0.95f, 1);
-        f26.draw(batch, "A haunted house. A screaming friar. One holy vase.", cx - 400, 450, 800, Align.center, false);
-        if (save.wins > 0) { f18.setColor(0.7f, 0.9f, 0.7f, 1); f18.draw(batch, "Wins: " + save.wins + "   Best time: " + fmt(save.bestTime), cx - 400, 410, 800, Align.center, false); }
+        f26.draw(batch, "A screaming friar. Four haunted nights. One holy vase.", cx - 460, 490, 920, Align.center, false);
+        f18.setColor(0.7f, 0.9f, 0.7f, 1);
+        String prog = "Nights unlocked: " + save.nightsUnlocked + "/4" + (save.beatStory ? "  (story beaten)" : "") + "     Endless best: " + save.endlessBest + " rounds";
+        f18.draw(batch, prog, cx - 460, 448, 920, Align.center, false);
         batch.end();
-        if (button("PLAY", cx - 140, 320, 280, 56) || Gdx.input.isKeyJustPressed(Keys.ENTER)) { sfx.play("click"); startGame(); }
-        if (button("SETTINGS", cx - 140, 250, 280, 50)) { sfx.play("click"); settingsReturn = Screen.TITLE; screen = Screen.SETTINGS; }
-        if (button("QUIT", cx - 140, 186, 280, 50) || Gdx.input.isKeyJustPressed(Keys.ESCAPE)) Gdx.app.exit();
+        if (button("STORY", cx - 140, 350, 280, 56) || Gdx.input.isKeyJustPressed(Keys.ENTER)) { sfx.play("click"); screen = Screen.NIGHTS; }
+        if (button("ENDLESS", cx - 140, 282, 280, 56)) { sfx.play("click"); startEndless(1, House.LIVES); }
+        if (button("SETTINGS", cx - 140, 214, 280, 50)) { sfx.play("click"); settingsReturn = Screen.TITLE; screen = Screen.SETTINGS; }
+        if (button("QUIT", cx - 140, 150, 280, 50) || Gdx.input.isKeyJustPressed(Keys.ESCAPE)) Gdx.app.exit();
+    }
+
+    void nights(float dt) {
+        demoTick(dt);
+        float cx = uiVp.getWorldWidth() / 2;
+        ui(() -> { sr.setColor(0, 0, 0, 0.7f); sr.rect(cx - 420, 90, 840, 560); });
+        text(f46, "STORY", cx, 620, Color.WHITE);
+        for (int n = 1; n <= Night.STORY_NIGHTS; n++) {
+            Night nt = Night.story(n);
+            boolean open = n <= save.nightsUnlocked;
+            float y = 520 - (n - 1) * 72;
+            String best = save.bestTimes[n] > 0 ? "   best " + fmt(save.bestTimes[n]) : "";
+            if (button(open ? nt.title + best : "NIGHT " + n + ": LOCKED", cx - 360, y, 720, 56, open)) {
+                sfx.play("click");
+                if (n == 1) { screen = Screen.INTRO; scenes.startIntro(); } else startNight(n);
+            }
+        }
+        if (button("BACK", cx - 140, 120, 280, 50) || Gdx.input.isKeyJustPressed(Keys.ESCAPE)) { sfx.play("click"); screen = Screen.TITLE; }
+        if (Gdx.input.isKeyJustPressed(Keys.ENTER)) { screen = Screen.INTRO; scenes.startIntro(); }
     }
 
     // ----------------------- play -----------------------
@@ -200,13 +269,23 @@ public class HolyGhosted extends ApplicationAdapter {
         }
         tickFx(dt, true);
         drawGame(h, true, dt);
+        if (h.state == House.State.WON && !endless && storyNight == Night.STORY_NIGHTS && h.stateT > 3.5f) {
+            markWin(); screen = Screen.UNMASK; scenes.startUnmask(h); return;
+        }
+        if (h.state == House.State.WON && endless && h.stateT > 4.5f) {
+            int lives = Math.min(5, h.p.lives + (round % 2 == 0 ? 1 : 0));
+            save.endlessBest = Math.max(save.endlessBest, round); save.flush();
+            startEndless(round + 1, lives);
+            showBanner("ROUND " + round + (lives > h.p.lives ? "   +1 LIFE" : ""), new Color(1f, 0.85f, 0.3f, 1), 2.5f);
+            return;
+        }
         endOverlay();
     }
 
     void latchKeys() {
         if (Gdx.input.isKeyJustPressed(Keys.SPACE)) pending |= House.Input.JUMP;
-        if (Gdx.input.isKeyJustPressed(Keys.J) || Gdx.input.isKeyJustPressed(Keys.E) || Gdx.input.isKeyJustPressed(Keys.F)
-                || Gdx.input.isKeyJustPressed(Keys.CONTROL_LEFT)) pending |= House.Input.THROW;
+        if (Gdx.input.isKeyJustPressed(Keys.J) || Gdx.input.isKeyJustPressed(Keys.E) || Gdx.input.isKeyJustPressed(Keys.CONTROL_LEFT)) pending |= House.Input.THROW;
+        if (Gdx.input.isKeyJustPressed(Keys.F) || Gdx.input.isKeyJustPressed(Keys.L)) pending |= House.Input.SWING;
         if (Gdx.input.isKeyJustPressed(Keys.W) || Gdx.input.isKeyJustPressed(Keys.UP)) pending |= House.Input.USE;
         if (Gdx.input.isKeyJustPressed(Keys.SHIFT_LEFT) || Gdx.input.isKeyJustPressed(Keys.SHIFT_RIGHT) || Gdx.input.isKeyJustPressed(Keys.K)) pending |= House.Input.SCREAM;
     }
@@ -218,34 +297,57 @@ public class HolyGhosted extends ApplicationAdapter {
         in.duck = Gdx.input.isKeyPressed(Keys.S) || Gdx.input.isKeyPressed(Keys.DOWN);
     }
 
+    void markWin() {
+        if (savedResult || autoBot != null) { savedResult = true; return; }
+        savedResult = true;
+        if (!endless) {
+            if (save.bestTimes[storyNight] <= 0 || h.time < save.bestTimes[storyNight]) save.bestTimes[storyNight] = h.time;
+            save.nightsUnlocked = Math.max(save.nightsUnlocked, Math.min(Night.STORY_NIGHTS, storyNight + 1));
+            if (storyNight == Night.STORY_NIGHTS) save.beatStory = true;
+            save.flush();
+        }
+    }
+
     void endOverlay() {
         boolean won = h.state == House.State.WON, lost = h.state == House.State.LOST;
-        if (!(won && h.stateT > 3.5f || lost && h.stateT > 2.2f)) return;
-        if (!savedResult) {
-            savedResult = true;
-            if (won && autoBot == null) { save.wins++; if (save.bestTime <= 0 || h.time < save.bestTime) save.bestTime = h.time; save.flush(); }
-            sfx.play(won ? "win" : "lose");
-        }
+        if (!(won && h.stateT > 4.5f || lost && h.stateT > 2.2f)) return;
+        if (!savedResult) { sfx.play(won ? "win" : "lose"); }
+        if (won) markWin(); else if (!savedResult) { savedResult = true; if (endless && autoBot == null) { save.endlessBest = Math.max(save.endlessBest, round - 1); save.flush(); } }
         float cx = uiVp.getWorldWidth() / 2;
-        ui(() -> { sr.setColor(0, 0, 0, 0.7f); sr.rect(cx - 380, 170, 760, 420); });
+        ui(() -> { sr.setColor(0, 0, 0, 0.72f); sr.rect(cx - 400, 160, 800, 440); });
         batch.setProjectionMatrix(uiCam.combined); batch.begin();
+        String head, stats;
+        if (won) {
+            head = "NIGHT " + storyNight + " CLEARED";
+            stats = "Time: " + fmt(h.time) + "    Best: " + fmt(save.bestTimes[storyNight]) + "\nBonks: " + h.f.hits + "    Times caught: " + h.caughtCount
+                    + "\n\nHe got away... " + Night.story(storyNight + 1).title + " is unlocked.";
+        } else if (endless) {
+            head = "ENDLESS OVER";
+            stats = "Rounds cleared: " + (round - 1) + "    Best: " + save.endlessBest + "\nBonks this round: " + h.f.hits;
+        } else {
+            head = "ST FRANCIS GOT YOU";
+            stats = h.night.title + "\nLasted " + fmt(h.time) + "    Bonks: " + h.f.hits + "    Clues found: " + h.cluesFound + "/3";
+        }
         f46.setColor(won ? new Color(1f, 0.85f, 0.3f, 1) : new Color(1f, 0.35f, 0.3f, 1));
-        f46.draw(batch, won ? "ST FRANCIS HAS BEEN\nHOLY GHOSTED" : "ST FRANCIS GOT YOU", cx - 380, 560, 760, Align.center, true);
+        f46.draw(batch, head, cx - 400, 560, 800, Align.center, true);
         f26.setColor(Color.WHITE);
-        String stats = (won ? "Time: " + fmt(h.time) + (save.bestTime > 0 ? "    Best: " + fmt(save.bestTime) : "") + "\n" : "Lasted " + fmt(h.time) + "\n")
-                + "Vases thrown: " + h.thrown + "    Bonks: " + h.f.hits + "    Times caught: " + h.caughtCount;
-        f26.draw(batch, stats, cx - 380, won ? 420 : 470, 760, Align.center, true);
+        f26.draw(batch, stats, cx - 380, 470, 760, Align.center, true);
         batch.end();
-        if (button("PLAY AGAIN", cx - 290, 200, 270, 56) || Gdx.input.isKeyJustPressed(Keys.ENTER)) { sfx.play("click"); startGame(); }
-        if (button("TITLE", cx + 20, 200, 270, 56) || Gdx.input.isKeyJustPressed(Keys.ESCAPE)) { sfx.play("click"); screen = Screen.TITLE; }
+        String again = won ? "NEXT NIGHT" : endless ? "PLAY AGAIN" : "RETRY NIGHT";
+        if (button(again, cx - 300, 190, 280, 56) || Gdx.input.isKeyJustPressed(Keys.ENTER)) {
+            sfx.play("click");
+            if (won) startNight(storyNight + 1); else if (endless) startEndless(1, House.LIVES); else startNight(storyNight);
+        }
+        if (button("TITLE", cx + 20, 190, 280, 56) || Gdx.input.isKeyJustPressed(Keys.ESCAPE)) { sfx.play("click"); screen = Screen.TITLE; }
     }
 
     void paused() {
         sfx.music(false);
         float cx = uiVp.getWorldWidth() / 2;
         ui(() -> { sr.setColor(0, 0, 0, 0.65f); sr.rect(0, 0, uiVp.getWorldWidth(), uiVp.getWorldHeight()); });
-        text(f46, "PAUSED", cx, 560, Color.WHITE);
-        text(f18, "A/D move   SPACE jump   S duck   W door / wardrobe   J or E throw   SHIFT scream", cx, 470, new Color(0.85f, 0.8f, 0.95f, 1));
+        text(f46, "PAUSED", cx, 580, Color.WHITE);
+        text(f18, "A/D move   SPACE jump (mash when lassoed)   S duck   W door / wardrobe / altar", cx, 500, new Color(0.85f, 0.8f, 0.95f, 1));
+        text(f18, "J or E throw vase   F swing candelabra   SHIFT scream   ESC pause", cx, 472, new Color(0.85f, 0.8f, 0.95f, 1));
         if (button("RESUME", cx - 140, 360, 280, 56) || Gdx.input.isKeyJustPressed(Keys.ESCAPE)) { sfx.play("click"); screen = Screen.PLAY; }
         if (button("SETTINGS", cx - 140, 290, 280, 50)) { sfx.play("click"); settingsReturn = Screen.PAUSED; screen = Screen.SETTINGS; }
         if (button("QUIT TO TITLE", cx - 140, 226, 280, 50)) { sfx.play("click"); screen = Screen.TITLE; }
@@ -269,6 +371,8 @@ public class HolyGhosted extends ApplicationAdapter {
     }
 
     // ======================= events → feedback =======================
+    String[] names(House h) { return Draw.floorNames(h.night.theme); }
+
     void handleEvents(House h) {
         House.Player p = h.p; House.Francis f = h.f;
         for (House.Event e : h.events) {
@@ -298,34 +402,70 @@ public class HolyGhosted extends ApplicationAdapter {
                 }
                 case House.E_HOLY_ESCAPE -> {
                     sfx.play("glow", 1, 0);
-                    ghostMode = 2; gt = 0; gx = e.x; gy = wy + 80;
-                    showBanner("MISSED! THE HOLY GHOST FLED TO ANOTHER VASE", new Color(0.9f, 0.9f, 1f, 1), 2.6f);
+                    ghostMode = 2; gt = 0; gx = p.x; gy = h.floorY(p.floor) + 80;
+                    if (bannerT < 1) showBanner("THE HOLY GHOST FLED TO ANOTHER VASE (" + names(h)[e.floor] + ")", new Color(0.9f, 0.9f, 1f, 1), 3f);
                 }
+                case House.E_WRONG_HOLY -> showBanner("IT HAS TO BE BLESSED AT THE ALTAR FIRST!", new Color(1f, 0.6f, 0.4f, 1), 3f);
                 case House.E_PICKUP -> {
                     sfx.play("pickup", 0.7f, 0);
-                    if (e.a == 1) { sfx.play("glow", 0.9f, 0); floater("...this one is humming", e.x, wy + 230, new Color(1f, 0.95f, 0.6f, 1), f26); }
+                    if (e.a == 1) { sfx.play("glow", 0.9f, 0); showBanner("GOT IT! NOW BLESS IT AT THE ALTAR (" + names(h)[h.altarFloor] + ")", new Color(1f, 0.95f, 0.6f, 1), 3.2f); }
                 }
-                case House.E_DOOR -> {
-                    sfxAt("door", 0.9f, e.floor, e.x);
-                    if (e.a == 1) sfxAt("slam", 0.8f, e.floor, e.x);
+                case House.E_CLUE -> {
+                    sfx.play("clue", 0.9f, 0); sparkle(e.x, wy + 90, 14);
+                    House.Pedestal hp = h.holyPedestal();
+                    String msg = switch (e.a) {
+                        case 1 -> "CLUE 1/3: \"The Holy Ghost sleeps on the " + (hp == null ? "?" : names(h)[hp.floor]) + " floor.\"";
+                        case 2 -> "CLUE 2/3: \"Look for the " + (hp == null ? "?" : Draw.VASE_NAMES[hp.color]) + " vase.\"";
+                        default -> "CLUE 3/3: THE HOLY GHOST WAKES UP!";
+                    };
+                    showBanner(msg, new Color(1f, 0.92f, 0.65f, 1), 4f);
                 }
+                case House.E_REVEAL -> { sfx.play("holy", 0.6f, 0); flash = 0.6f; }
+                case House.E_LOCKED -> { sfx.play("locked", 0.8f, 0); floater("It won't budge... find the clues", e.x, wy + 230, new Color(0.9f, 0.85f, 1f, 1), f26); }
+                case House.E_CHARGE_START -> { sfx.play("charge", 0.9f, 0); floater("Blessing...", e.x, wy + 250, new Color(1f, 0.95f, 0.6f, 1), f26); }
+                case House.E_CHARGE_CANCEL -> { sfx.stop("charge"); floater("interrupted!", e.x, wy + 250, Color.WHITE, f18); }
+                case House.E_CHARGED -> {
+                    sfx.play("holy", 0.8f, 0); flash = 0.5f; sparkle(e.x, wy + 140, 20);
+                    showBanner("BLESSED! HIT HIM WITH IT!   (he's furious now)", new Color(1f, 0.95f, 0.6f, 1), 3f);
+                }
+                case House.E_CANDLE_GET -> { sfx.play("pickup", 0.8f, 0); floater("CANDELABRA! (F to swing)", e.x, wy + 240, new Color(1f, 0.8f, 0.4f, 1), f26); }
+                case House.E_SWING -> sfx.play("swing", 0.9f, 0);
+                case House.E_CANDLE_HIT -> {
+                    sfxAt("clang", 1, e.floor, e.x); sfxAt("dizzy", 0.7f, e.floor, e.x);
+                    burst(e.x, wy + 150, 14, new Color(1f, 0.7f, 0.2f, 1), 300, false);
+                    floater("CLANG!", e.x, wy + 230, new Color(1f, 0.8f, 0.3f, 1), f46); shake = 9; freezeT = 0.06f; yellT = 0;
+                }
+                case House.E_CANDLE_BREAK -> { sfx.play("barrel_smash", 0.6f, 0); burst(e.x + p.facing * 40, wy + 90, 10, new Color(0.8f, 0.65f, 0.22f, 1), 200, true); floater("candelabra broke", e.x, wy + 200, Color.WHITE, f18); }
+                case House.E_LASSO_WIND -> { sfxAt("francis_grunt", 0.8f, e.floor, e.x); floater("ROSARY!", e.x, wy + 240, new Color(1f, 0.4f, 0.35f, 1), f26); }
+                case House.E_LASSO_HIT -> { sfx.play("whip", 1, 0); shake = 6; screamBubbleT = 0; }
+                case House.E_LASSO_FREE -> { sfx.play("whip", 0.6f, 0); floater("BROKE FREE!", e.x, wy + 220, new Color(0.5f, 1f, 0.6f, 1), f26); }
+                case House.E_LASSO_MISS -> { }
+                case House.E_MASH -> sfx.play("mash", 0.6f, 0);
+                case House.E_BARREL_SPAWN -> sfxAt("barrel", 0.8f, e.floor, e.x);
+                case House.E_BARREL_HIT_P -> { sfx.play("barrel_smash", 1, 0); sfx.play("smack", 0.7f, 0); floater("BARRELED", e.x, wy + 230, new Color(1f, 0.6f, 0.4f, 1), f26); burst(e.x, wy + 30, 12, new Color(0.38f, 0.22f, 0.1f, 1), 260, true); shake = 8; }
+                case House.E_BARREL_HIT_F -> { sfxAt("barrel_smash", 1, e.floor, e.x); floater("STRIKE!", e.x, wy + 230, new Color(1f, 0.9f, 0.3f, 1), f46); burst(e.x, wy + 30, 12, new Color(0.38f, 0.22f, 0.1f, 1), 260, true); yellT = 0; }
+                case House.E_BARREL_SMASH -> { sfxAt("barrel_smash", 0.7f, e.floor, e.x); burst(e.x, wy + 30, 10, new Color(0.38f, 0.22f, 0.1f, 1), 220, true); burst(e.x, wy + 30, 8, new Color(0.5f, 0.05f, 0.15f, 1), 160, false); }
+                case House.E_BELL_WARN -> { sfx.play("bell_warn", 0.8f, 0); showBanner("THE BELLS ARE ABOUT TO RING! DUCK ON THE TOP FLOORS", new Color(1f, 0.85f, 0.4f, 1), 2.4f); }
+                case House.E_BELL -> {
+                    sfx.play("bell", 1, 0); shake = 14; bellSwing = 1;
+                    if ((e.a & 1) != 0) floater("DONNNG", p.x, h.floorY(p.floor) + 240, new Color(1f, 0.85f, 0.3f, 1), f46);
+                    if ((e.a & 2) != 0) floater("DONNNG", f.x, h.floorY(f.floor) + 240, new Color(1f, 0.85f, 0.3f, 1), f46);
+                }
+                case House.E_DOOR -> { sfxAt("door", 0.9f, e.floor, e.x); if (e.a == 1) sfxAt("slam", 0.8f, e.floor, e.x); }
                 case House.E_ARRIVE -> { sfxAt(e.a == 1 ? "slam" : "door", 0.6f, e.floor, e.x); if (e.a == 1 && p.floor == e.floor) floater("HE FOLLOWED YOU", e.x, wy + 240, new Color(1f, 0.4f, 0.35f, 1), f26); }
                 case House.E_HIDE -> {
                     sfxAt("wardrobe", 1, e.floor, e.x); screamBubbleT = 0;
                     if (e.a == 1) floater("HE SAW YOU", f.x, h.floorY(f.floor) + 240, new Color(1f, 0.4f, 0.35f, 1), f26);
                 }
                 case House.E_UNHIDE -> sfxAt("wardrobe", 0.8f, e.floor, e.x);
-                case House.E_CHECK -> {
-                    sfxAt("wardrobe", 1, e.floor, e.x);
-                    if (e.a == 0) floater("empty...", e.x, wy + 240, new Color(0.8f, 0.8f, 0.9f, 1), f18);
-                }
+                case House.E_CHECK -> { sfxAt("wardrobe", 1, e.floor, e.x); if (e.a == 0) floater("empty...", e.x, wy + 240, new Color(0.8f, 0.8f, 0.9f, 1), f18); }
                 case House.E_YELL -> { sfxAt("francis", 1, e.floor, e.x); yellT = 2.4f; }
                 case House.E_WINDUP -> { sfxAt("francis_grunt", 1, e.floor, e.x); floater("!", f.x, wy + 230, new Color(1f, 0.3f, 0.3f, 1), f46); }
                 case House.E_FACEPLANT -> { sfxAt("faceplant", 1, e.floor, e.x); dust(e.x + f.facing * 60, wy, 14); floater("FACEPLANT", e.x, wy + 120, new Color(1f, 0.7f, 0.4f, 1), f26); shake = Math.max(shake, 5); yellT = 0; }
                 case House.E_BOOK -> sfxAt("book", 0.9f, e.floor, e.x);
                 case House.E_BOOK_HIT -> { sfx.play("smack", 1, 0); floater("HYMNAL TO THE FACE", e.x, wy + 230, new Color(1f, 0.6f, 0.5f, 1), f26); shake = 6; screamBubbleT = 0; }
                 case House.E_CAUGHT -> {
-                    sfx.play("caught", 1, 0); shake = 14; redFlash = 1; freezeT = 0.25f;
+                    sfx.play("caught", 1, 0); sfx.stop("charge"); shake = 14; redFlash = 1; freezeT = 0.25f;
                     showBanner(e.a > 0 ? "CAUGHT!  " + e.a + (e.a == 1 ? " LIFE LEFT" : " LIVES LEFT") : "CAUGHT!", new Color(1f, 0.35f, 0.3f, 1), 2f);
                 }
                 case House.E_RESPAWN -> { floater("you wriggled free!", e.x, wy + 240, Color.WHITE, f26); dust(e.x, wy, 10); }
@@ -334,6 +474,7 @@ public class HolyGhosted extends ApplicationAdapter {
                 case House.E_RECOVER -> sfxAt("francis_grunt", 0.6f, e.floor, e.x);
                 case House.E_VASE_BACK -> sparkle(e.x, wy + 90, 6);
                 case House.E_LOSE -> { yellT = 3; sfxAt("francis", 1, f.floor, f.x); }
+                case House.E_WIN -> { if (endless) showBanner("ROUND " + round + " CLEARED", new Color(1f, 0.85f, 0.3f, 1), 3.5f); }
                 default -> { }
             }
         }
@@ -378,9 +519,12 @@ public class HolyGhosted extends ApplicationAdapter {
         for (Floater f : floaters) { f.life -= dt; f.y += 40 * dt; }
         floaters.removeIf(f -> f.life <= 0);
         shake = Math.max(0, shake - dt * 30); flash = Math.max(0, flash - dt * 2.5f); redFlash = Math.max(0, redFlash - dt * 1.8f);
-        bannerT -= dt; yellT -= dt; screamBubbleT -= dt; hintT -= dt; gt += dt;
+        bannerT -= dt; yellT -= dt; screamBubbleT -= dt; hintT -= dt; gt += dt; introCardT -= dt;
+        bellSwing *= (float) Math.exp(-dt * 0.8f);
+        House cur = screen == Screen.PLAY ? h : demo;
+        boolean storm = cur == null || cur.night.theme != Night.BASEMENT;
         lightningT -= dt;
-        if (lightningT <= 0) { flash = 1; lightningT = MathUtils.random(8f, 20f); thunderDelay = 0.35f; }
+        if (lightningT <= 0) { if (storm) { flash = 1; thunderDelay = 0.35f; } lightningT = MathUtils.random(8f, 20f); }
         if (thunderDelay > 0 && (thunderDelay -= dt) <= 0 && sounds) sfx.play("thunder", 0.7f, 0);
         if (!sounds || h == null || screen != Screen.PLAY) return;
         House.Player p = h.p;
@@ -388,38 +532,74 @@ public class HolyGhosted extends ApplicationAdapter {
             stepT = p.screamT > 0 ? 0.16f : 0.28f; sfx.play("step", 0.5f, 0);
         }
         if (h.f.state == House.FState.CHASE && (fStepT -= dt) <= 0) { fStepT = 0.3f; sfxAt("step", 0.6f, h.f.floor, h.f.x); }
+        if (h.state == House.State.WON && !endless && storyNight < Night.STORY_NIGHTS && h.stateT > 2.2f && !escapeFired) {
+            escapeFired = true; sfxAt("escape", 1, h.f.floor, h.f.x); sfxAt("francis", 1, h.f.floor, h.f.x); yellT = 2.4f;
+        }
     }
 
     // ======================= drawing =======================
     void drawGame(House h, boolean hud, float dt) {
         House.Player p = h.p; House.Francis f = h.f;
-        // camera
         float tx = p.x, ty = h.floorY(p.floor) + 170;
         if (p.transitDoor >= 0) { House.Door d = h.doors.get(p.transitDoor); tx = d.x; ty = h.floorY(d.floor) + 170; }
         float k = 1 - (float) Math.exp(-dt * 7);
         camPos.x += (tx - camPos.x) * k; camPos.y += (ty - camPos.y) * (1 - (float) Math.exp(-dt * 5));
         if (dt == 0) camPos.set(tx, ty);
-        float hw = worldVp.getWorldWidth() / 2;
-        float cx = MathUtils.clamp(camPos.x, hw - 120, House.W - hw + 120), cy = MathUtils.clamp(camPos.y, 300, 780);
         worldVp.apply();
+        worldCam.zoom = 1;
+        float hw = worldVp.getWorldWidth() / 2;
+        float maxY = h.floorY(h.floors - 1) + 180;
+        float cx = MathUtils.clamp(camPos.x, Math.min(hw - 120, h.W / 2), Math.max(h.W - hw + 120, h.W / 2)), cy = MathUtils.clamp(camPos.y, 300, Math.max(300, maxY));
         worldCam.position.set(cx + MathUtils.random(-shake, shake), cy + MathUtils.random(-shake, shake), 0);
         worldCam.update();
-        float x0 = cx - hw - 100, x1 = cx + hw + 100;
-        float lookX = p.x, lookY = h.floorY(p.floor) + 140;
+        drawWorld(h, cx - hw - 100, cx + hw + 100, true, null);
+        uiVp.apply();
+        batch.setProjectionMatrix(uiCam.combined);
+        batch.begin(); batch.setColor(1, 1, 1, 1);
+        batch.draw(vignette, 0, 0, uiVp.getWorldWidth(), uiVp.getWorldHeight());
+        batch.end();
+        if (redFlash > 0) ui(() -> { sr.setColor(0.8f, 0, 0, redFlash * 0.4f); sr.rect(0, 0, uiVp.getWorldWidth(), uiVp.getWorldHeight()); });
+        if (hud) hud(h);
+    }
 
+    /** Draws the house and everyone in it with the current worldCam. moatHead: draw Moat's face on St Francis. */
+    void drawWorld(House h, float x0, float x1, boolean bubbles, Boolean moatHead) {
+        House.Player p = h.p; House.Francis f = h.f;
+        float lookX = p.x, lookY = h.floorY(p.floor) + 140;
+        int th = h.night.theme;
         Gdx.gl.glEnable(GL20.GL_BLEND); Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA);
         sr.setProjectionMatrix(worldCam.combined);
         sr.begin(ShapeRenderer.ShapeType.Filled);
-        Draw.house(sr, h, x0, x1, flash, time, lookX, lookY);
-        for (House.Door d : h.doors) if (vis(d.x, x0, x1)) Draw.door(sr, d, h.floorY(d.floor));
+        Draw.house(sr, h, x0, x1, flash, time, lookX, lookY, MathUtils.sin(time * 3) * bellSwing);
+        float charge = p.chargeT > 0 ? 1 - p.chargeT / House.CHARGE_TIME : p.heldCharged ? 0.3f : 0;
+        if (vis(h.altarX, x0, x1)) Draw.altar(sr, h.altarX, h.floorY(h.altarFloor), time, charge);
+        for (House.Door d : h.doors) if (vis(d.x, x0, x1)) Draw.door(sr, d, h.floorY(d.floor), th);
         for (int i = 0; i < h.wardrobes.size(); i++) {
             House.Wardrobe w = h.wardrobes.get(i);
-            if (vis(w.x, x0, x1)) Draw.wardrobe(sr, w, h.floorY(w.floor), p.hidden == i, time, f.floor == w.floor ? Math.signum(f.x - w.x) * 1.2f : 0);
+            if (vis(w.x, x0, x1)) Draw.wardrobe(sr, w, h.floorY(w.floor), p.hidden == i, time, f.floor == w.floor ? Math.signum(f.x - w.x) * 1.2f : 0, th);
         }
-        for (House.Pedestal pd : h.pedestals) if (vis(pd.x, x0, x1)) Draw.pedestal(sr, pd, h.floorY(pd.floor), time);
+        for (House.Pedestal pd : h.pedestals) if (vis(pd.x, x0, x1)) Draw.pedestal(sr, pd, h.floorY(pd.floor), time, h.revealed);
+        for (House.Stand st : h.stands) if (vis(st.x, x0, x1)) Draw.stand(sr, st, h.floorY(st.floor), time);
+        for (House.Clue c : h.clues) if (!c.taken && vis(c.x, x0, x1)) Draw.clue(sr, c, h.floorY(c.floor), time);
         for (House.Book b : h.books) Draw.book(sr, b, h.floorY(b.floor), time);
+        for (House.Barrel b : h.barrels) Draw.barrel(sr, b, h.floorY(b.floor));
         boolean yelling = yellT > 0;
-        if (f.state != House.FState.DOOR || f.t < 0.2f) Draw.francis(sr, f, h.floorY(f.floor), time, lookX, lookY, yelling);
+        float fy = h.floorY(f.floor);
+        House.Francis drawF = f;
+        float escapeY = 0;
+        if (h.state == House.State.WON && (endless || storyNight < Night.STORY_NIGHTS) && f.t > 2.2f && moatHead == null) {
+            // blasted up through the ceiling
+            drawF = new House.Francis(); drawF.x = f.x; drawF.facing = f.facing; drawF.state = House.FState.STUNNED; drawF.t = 0;
+            escapeY = (f.t - 2.2f) * (f.t - 2.2f) * 900;
+        }
+        boolean rage = p.heldCharged || p.chargeT > 0;
+        if (f.state != House.FState.DOOR || f.t < 0.2f) {
+            if (drawF != f) Draw.francis(sr, drawF, fy + escapeY, time, lookX, lookY, yelling, false, false);
+            else Draw.francis(sr, f, fy, time, lookX, lookY, yelling, moatHead != null && moatHead, rage);
+        }
+        for (House.Rope r : h.ropes) { Draw.ropeLoop(sr, r.x, h.floorY(r.floor) + House.ROPE_Y, time); Draw.rosaryLine(sr, Draw.handX, Draw.handY, r.x, h.floorY(r.floor) + House.ROPE_Y); }
+        if (p.lassoed) Draw.rosaryLine(sr, Draw.handX, Draw.handY, p.x, h.floorY(p.floor) + p.jumpY + 75);
+        float fhx = Draw.headX, fhy = Draw.headY;
         boolean drawP = p.hidden < 0 && p.transitDoor < 0 && !(p.invulnT > 0 && (int) (time * 14) % 2 == 0);
         boolean scared = f.floor == p.floor && Math.abs(f.x - p.x) < 380 && h.francisDangerous();
         if (drawP) Draw.player(sr, p, h.floorY(p.floor), time, scared, headOut);
@@ -427,60 +607,115 @@ public class HolyGhosted extends ApplicationAdapter {
 
         batch.setProjectionMatrix(worldCam.combined);
         batch.begin();
+        batch.setColor(Color.WHITE);
         if (drawP) {
             float w = headOut[2], ht = headOut[3];
             batch.draw(face, headOut[0] - w / 2, headOut[1], w, ht, 0, 0, face.getWidth(), face.getHeight(), p.facing < 0, false);
         }
+        if (moatHead != null && moatHead) batch.draw(moatFace, fhx - 30, fhy - 40, 60, 88, 0, 0, moatFace.getWidth(), moatFace.getHeight(), f.facing < 0, false);
         f18.setColor(0.9f, 0.8f, 0.5f, 1);
-        for (House.Door d : h.doors) if (vis(d.x, x0, x1) && d.openT <= 0)
-            f18.draw(batch, FLOOR_NAMES[h.doors.get(d.partner).floor], d.x - 50, h.floorY(d.floor) + 210, 100, Align.center, false);
+        String[] nm = names(h);
+        for (House.Door d : h.doors) if (vis(d.x, x0, x1))
+            f18.draw(batch, nm[h.doors.get(d.partner).floor], d.x - 54, h.floorY(d.floor) + 251, 108, Align.center, false);
         batch.end();
 
         Gdx.gl.glEnable(GL20.GL_BLEND); Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA);
         sr.begin(ShapeRenderer.ShapeType.Filled);
+        if (drawP && p.candles > 0) Draw.heldCandelabra(sr, p, h.floorY(p.floor), time);
         if (drawP && p.holding) {
-            float vx = p.ducking ? p.x + p.facing * 50 : p.x + p.facing * 38, vy = h.floorY(p.floor) + p.jumpY + (p.ducking ? 10 : 100);
-            Draw.vase(sr, vx, vy, p.heldColor, time * 2, time, p.heldHoly);
+            float vx, vy;
+            if (p.chargeT > 0) { vx = p.x; vy = h.floorY(p.floor) + 196; }
+            else { vx = p.ducking ? p.x + p.facing * 50 : p.x + p.facing * 38; vy = h.floorY(p.floor) + p.jumpY + (p.ducking ? 10 : 100); }
+            Draw.vase(sr, vx, vy, p.heldColor, time * 2, time, p.heldHoly, p.heldCharged);
         }
         if (drawP && p.dazeT > 0) Draw.stars(sr, p.x, h.floorY(p.floor) + p.jumpY + 190, time, 4);
-        for (House.Vase v : h.vases) Draw.vase(sr, v.x, h.floorY(v.floor) + v.y - 20, v.color, v.spin, time, v.holy);
+        for (House.Vase v : h.vases) Draw.vase(sr, v.x, h.floorY(v.floor) + v.y - 20, v.color, v.spin, time, v.holy, v.charged);
         for (Part pt : parts) {
             sr.setColor(pt.c.r, pt.c.g, pt.c.b, pt.c.a * MathUtils.clamp(pt.life / pt.max * 1.5f, 0, 1));
             if (pt.square) sr.rect(pt.x, pt.y, pt.size, pt.size); else sr.circle(pt.x, pt.y, pt.size, 8);
         }
         drawGhost(h);
-        // speech bubbles
-        float fy = h.floorY(f.floor);
-        if (yelling && f.state != House.FState.DOOR && f.state != House.FState.KO) bubble(f.x, fy + (f.state == House.FState.FACEPLANT || f.state == House.FState.LUNGE ? 80 : 200), YELL, f26, new Color(1f, 0.95f, 0.9f, 1));
-        if (screamBubbleT > 0 && drawP) bubble(p.x, h.floorY(p.floor) + p.jumpY + 200, "AAAAAAHHHH!", f26, new Color(1f, 1f, 1f, 1));
         sr.end();
 
+        if (h.night.dark) lightMap(h, drawP);
+
+        if (!bubbles) return;
+        Gdx.gl.glEnable(GL20.GL_BLEND); Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA);
+        float by = fy + escapeY + (f.state == House.FState.FACEPLANT || f.state == House.FState.LUNGE ? 80 : 200);
+        boolean showYell = yelling && (f.state != House.FState.DOOR) && (f.state != House.FState.KO || escapeY > 0);
+        boolean showScream = screamBubbleT > 0 && drawP;
+        boolean showMash = p.lassoed;
+        sr.begin(ShapeRenderer.ShapeType.Filled);
+        if (showYell) bubble(h, f.x, by, YELL, f26, new Color(1f, 0.95f, 0.9f, 1));
+        if (showScream) bubble(h, p.x, h.floorY(p.floor) + p.jumpY + 200, "AAAAAAHHHH!", f26, Color.WHITE);
+        sr.end();
         batch.begin();
-        if (yelling && f.state != House.FState.DOOR && f.state != House.FState.KO) bubbleText(f.x, fy + (f.state == House.FState.FACEPLANT || f.state == House.FState.LUNGE ? 80 : 200), YELL, f26, new Color(0.5f, 0.05f, 0.05f, 1));
-        if (screamBubbleT > 0 && drawP) bubbleText(p.x, h.floorY(p.floor) + p.jumpY + 200, "AAAAAAHHHH!", f26, new Color(0.1f, 0.1f, 0.3f, 1));
+        if (showYell) bubbleText(h, f.x, by, YELL, f26, new Color(0.5f, 0.05f, 0.05f, 1));
+        if (showScream) bubbleText(h, p.x, h.floorY(p.floor) + p.jumpY + 200, "AAAAAAHHHH!", f26, new Color(0.1f, 0.1f, 0.3f, 1));
+        if (showMash) { f46.setColor(1f, 0.9f, 0.3f, 0.6f + 0.4f * MathUtils.sin(time * 20)); f46.draw(batch, "MASH SPACE!", p.x - 200, h.floorY(p.floor) + 300, 400, Align.center, false); }
         for (Floater fl : floaters) {
             fl.font.setColor(fl.c.r, fl.c.g, fl.c.b, MathUtils.clamp(fl.life, 0, 1));
             fl.font.draw(batch, fl.text, fl.x - 300, fl.y, 600, Align.center, false);
         }
         batch.end();
+    }
 
-        // screen-space: vignette, flashes, HUD
-        uiVp.apply();
-        batch.setProjectionMatrix(uiCam.combined);
+    /** Monastery basement: render lights into a buffer, then multiply it over the scene. */
+    void lightMap(House h, boolean drawP) {
+        int w = Gdx.graphics.getBackBufferWidth(), ht = Gdx.graphics.getBackBufferHeight();
+        if (w <= 0 || ht <= 0) return;
+        if (lightFbo == null || lightFbo.getWidth() != w || lightFbo.getHeight() != ht) {
+            if (lightFbo != null) lightFbo.dispose();
+            lightFbo = new FrameBuffer(Pixmap.Format.RGBA8888, w, ht, false);
+        }
+        lightFbo.begin();
+        Gdx.gl.glViewport(0, 0, w, ht);
+        Gdx.gl.glClearColor(0.012f, 0.01f, 0.025f, 1);
+        Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT);
+        batch.setProjectionMatrix(worldCam.combined);
         batch.begin();
-        batch.setColor(1, 1, 1, 1);
-        batch.draw(vignette, 0, 0, uiVp.getWorldWidth(), uiVp.getWorldHeight());
+        batch.setBlendFunction(GL20.GL_SRC_ALPHA, GL20.GL_ONE);
+        House.Player p = h.p;
+        if (p.hidden < 0) light(p.x, h.floorY(p.floor) + p.jumpY + 100, p.candles > 0 ? 480 : 280, 1f, 0.9f, 0.75f, 1);
+        for (int fl = 0; fl < h.floors; fl++) for (float wx = Draw.decoStart(fl); wx < h.W - 100; wx += Draw.DECO_STEP) {
+            float fk = 0.85f + 0.15f * MathUtils.sin(time * 13 + wx);
+            light(wx + 175, h.floorY(fl) + 170, 150 * fk, 1f, 0.55f, 0.25f, 0.5f);
+            light(wx + 525, h.floorY(fl) + 170, 150 * fk, 1f, 0.55f, 0.25f, 0.5f);
+        }
+        light(h.altarX, h.floorY(h.altarFloor) + 120, 300, 1f, 0.85f, 0.5f, 0.9f);
+        for (House.Clue c : h.clues) if (!c.taken) light(c.x, h.floorY(c.floor) + 85, 170, 1f, 0.95f, 0.6f, 0.9f);
+        for (House.Stand st : h.stands) if (st.has) light(st.x, h.floorY(st.floor) + 110, 200, 1f, 0.7f, 0.35f, 0.8f);
+        House.Pedestal hp = h.holyPedestal();
+        if (h.revealed && hp != null) light(hp.x, h.floorY(hp.floor) + 120, 320, 1f, 0.95f, 0.7f, 1);
+        House.Francis f = h.f;
+        if (f.state != House.FState.DOOR) light(f.x, h.floorY(f.floor) + 175, 150, 1f, 0.85f, 0.3f, 0.7f);
+        if (ghostMode != 0) light(gx, gy + 40, 380, 1f, 1f, 0.85f, 1);
+        if (f.state == House.FState.KO) light(f.x, h.floorY(f.floor) + 150, 500, 1f, 0.95f, 0.7f, 1);
+        for (House.Vase v : h.vases) if (v.holy) light(v.x, h.floorY(v.floor) + v.y, 220, 1f, 0.95f, 0.6f, 1);
+        if (flash > 0) { batch.setColor(1, 1, 1, flash * 0.5f); batch.draw(lightDot, worldCam.position.x - 3000, worldCam.position.y - 3000, 6000, 6000); }
         batch.end();
-        if (redFlash > 0 || flash > 0.3f) ui(() -> {
-            if (redFlash > 0) { sr.setColor(0.8f, 0, 0, redFlash * 0.4f); sr.rect(0, 0, uiVp.getWorldWidth(), uiVp.getWorldHeight()); }
-        });
-        if (hud) hud(h);
+        lightFbo.end();
+        Gdx.gl.glViewport(0, 0, w, ht);
+        screenProj.setToOrtho2D(0, 0, w, ht);
+        batch.setProjectionMatrix(screenProj);
+        batch.begin();
+        batch.setBlendFunction(GL20.GL_DST_COLOR, GL20.GL_ZERO);
+        batch.setColor(Color.WHITE);
+        batch.draw(lightFbo.getColorBufferTexture(), 0, 0, w, ht, 0, 0, w, ht, false, true);
+        batch.end();
+        batch.setBlendFunction(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA);
+        worldVp.apply();
+        batch.setProjectionMatrix(worldCam.combined);
+    }
+
+    void light(float x, float y, float r, float cr, float cg, float cb, float a) {
+        batch.setColor(cr, cg, cb, a);
+        batch.draw(lightDot, x - r, y - r, r * 2, r * 2);
     }
 
     void drawGhost(House h) {
         if (ghostMode == 0) return;
         if (ghostMode == 1) {
-            // pops out of the shards, circles St Francis, then hovers over him in the beam
             float fx = h.f.x, fy = h.floorY(h.f.floor);
             float r = Math.max(40, 140 - gt * 30);
             float tx = fx + MathUtils.cos(gt * 3) * r, ty = fy + 120 + MathUtils.sin(gt * 3) * 30 + Math.min(gt, 3) * 20;
@@ -488,98 +723,125 @@ public class HolyGhosted extends ApplicationAdapter {
             Draw.ghost(sr, gx, gy, time, Math.min(1, gt * 2), 1.1f);
             if (MathUtils.randomBoolean(0.3f)) sparkle(gx, gy + 30, 1);
         } else {
-            // flees off the top of the screen
             gy += 380 * Gdx.graphics.getDeltaTime(); gx += MathUtils.sin(gt * 8) * 3;
             Draw.ghost(sr, gx, gy, time, Math.max(0, 1 - gt / 1.6f), 0.8f);
             if (gt > 1.6f) ghostMode = 0;
         }
     }
 
-    void bubble(float x, float y, String s, BitmapFont font, Color c) {
+    void bubble(House h, float x, float y, String s, BitmapFont font, Color c) {
         gl.setText(font, s);
         float w = gl.width + 30, ht = gl.height + 24;
-        float bx = MathUtils.clamp(x - w / 2, 10, House.W - w - 10);
+        float bx = MathUtils.clamp(x - w / 2, 10, h.W - w - 10);
         sr.setColor(0, 0, 0, 0.6f); sr.rect(bx + 4, y - 4, w, ht);
         sr.setColor(c); sr.rect(bx, y, w, ht);
         sr.triangle(x - 10, y + 2, x + 10, y + 2, x - 4, y - 22);
     }
 
-    void bubbleText(float x, float y, String s, BitmapFont font, Color c) {
+    void bubbleText(House h, float x, float y, String s, BitmapFont font, Color c) {
         gl.setText(font, s);
         float w = gl.width + 30, ht = gl.height + 24;
-        float bx = MathUtils.clamp(x - w / 2, 10, House.W - w - 10);
-        Color old = font.getColor().cpy();
-        // these fonts have a dark border; draw the bubble text without it by tinting
+        float bx = MathUtils.clamp(x - w / 2, 10, h.W - w - 10);
         font.setColor(c);
         font.draw(batch, s, bx + 15, y + ht - 12);
-        font.setColor(old);
+    }
+
+    String objective(House h) {
+        House.Player p = h.p;
+        String[] nm = names(h);
+        if (p.holding && p.heldCharged) return "Hit St Francis with the blessed vase!";
+        if (p.holding && p.heldHoly) return "Take it to the altar (" + nm[h.altarFloor] + ") and press W";
+        if (h.revealed) { House.Pedestal hp = h.holyPedestal(); return "Grab the glowing vase" + (hp != null ? " (" + nm[hp.floor] + ")" : ""); }
+        return "Find the clues: " + h.cluesFound + "/3";
     }
 
     void hud(House h) {
-        if (screen == Screen.TITLE) return;
+        if (screen == Screen.TITLE || screen == Screen.NIGHTS) return;
         House.Player p = h.p; House.Francis f = h.f;
         float W = uiVp.getWorldWidth(), H = uiVp.getWorldHeight();
-        // minimap
-        float mw = 300, mh = 96, mx = W - mw - 16, my = 16;
+        String[] nm = names(h);
+        float rowH = h.floors > 3 ? 22 : 32;
+        float mw = 300, mh = rowH * h.floors, mx = W - mw - 16, my = 16;
         ui(() -> {
             sr.setColor(0, 0, 0, 0.55f); sr.rect(mx - 6, my - 6, mw + 12, mh + 12);
-            for (int fl = 0; fl < House.FLOORS; fl++) {
-                float ry = my + fl * 32;
-                sr.setColor(0.25f, 0.15f, 0.28f, 0.9f); sr.rect(mx, ry, mw, 26);
+            for (int fl = 0; fl < h.floors; fl++) {
+                float ry = my + fl * rowH;
+                sr.setColor(0.25f, 0.15f, 0.28f, 0.9f); sr.rect(mx, ry, mw, rowH - 6);
                 sr.setColor(0.35f, 0.22f, 0.12f, 1); sr.rect(mx, ry, mw, 3);
             }
-            for (House.Door d : h.doors) { sr.setColor(0.55f, 0.35f, 0.18f, 1); sr.rect(mx + d.x / House.W * mw - 2, my + d.floor * 32 + 3, 4, 14); }
-            for (House.Wardrobe w : h.wardrobes) { sr.setColor(0.12f, 0.07f, 0.05f, 1); sr.rect(mx + w.x / House.W * mw - 3, my + w.floor * 32 + 3, 6, 18); }
-            for (House.Pedestal pd : h.pedestals) if (pd.vase) { sr.setColor(Draw.VASE[pd.color]); sr.circle(mx + pd.x / House.W * mw, my + pd.floor * 32 + 8, 2.5f, 6); }
-            float fpx = f.state == House.FState.DOOR ? -1 : mx + f.x / House.W * mw;
-            if (fpx > 0) { sr.setColor(1f, 0.25f, 0.2f, 1); sr.circle(fpx, my + f.floor * 32 + 14, 5, 10); }
-            if (p.transitDoor < 0) { sr.setColor(0.4f, 1f, 0.5f, 1); sr.circle(mx + p.x / House.W * mw, my + p.floor * 32 + 14, 5, 10); }
-            // scream meter
+            for (House.Door d : h.doors) { sr.setColor(0.55f, 0.35f, 0.18f, 1); sr.rect(mx + d.x / h.W * mw - 2, my + d.floor * rowH + 3, 4, rowH - 14); }
+            for (House.Wardrobe w : h.wardrobes) { sr.setColor(0.12f, 0.07f, 0.05f, 1); sr.rect(mx + w.x / h.W * mw - 3, my + w.floor * rowH + 3, 6, rowH - 10); }
+            for (House.Pedestal pd : h.pedestals) if (pd.vase) {
+                boolean holy = pd.holy && h.revealed;
+                sr.setColor(holy ? new Color(1f, 0.95f, 0.5f, 0.6f + 0.4f * MathUtils.sin(time * 8)) : Draw.VASE[pd.color]);
+                sr.circle(mx + pd.x / h.W * mw, my + pd.floor * rowH + 8, holy ? 5 : 2.5f, 8);
+            }
+            for (House.Clue c : h.clues) if (!c.taken) { sr.setColor(1f, 0.9f, 0.5f, 1); sr.rect(mx + c.x / h.W * mw - 3, my + c.floor * rowH + 6, 6, 8); }
+            sr.setColor(1, 1, 1, 1); float ax = mx + h.altarX / h.W * mw, ay = my + h.altarFloor * rowH + 4; sr.rect(ax - 1, ay, 2, rowH - 12); sr.rect(ax - 4, ay + rowH - 18, 8, 2);
+            float fpx = f.state == House.FState.DOOR ? -1 : mx + f.x / h.W * mw;
+            if (fpx > 0) { sr.setColor(1f, 0.25f, 0.2f, 1); sr.circle(fpx, my + f.floor * rowH + rowH / 2 - 2, 5, 10); }
+            if (p.transitDoor < 0) { sr.setColor(0.4f, 1f, 0.5f, 1); sr.circle(mx + p.x / h.W * mw, my + p.floor * rowH + rowH / 2 - 2, 5, 10); }
             float ready = MathUtils.clamp(1 - p.screamCd / House.SCREAM_CD, 0, 1);
             sr.setColor(0, 0, 0, 0.55f); sr.rect(16, H - 108, 200, 16);
             sr.setColor(ready >= 1 ? new Color(1f, 0.85f, 0.3f, 1) : new Color(0.6f, 0.55f, 0.4f, 1)); sr.rect(18, H - 106, 196 * ready, 12);
-            if (p.holding) {
-                sr.setColor(0, 0, 0, 0.55f); sr.rect(16, H - 190, 70, 72);
-                Draw.vase(sr, 51, H - 186, p.heldColor, 0, time, p.heldHoly);
-            }
+            float slotX = 16;
+            if (p.holding) { sr.setColor(0, 0, 0, 0.55f); sr.rect(slotX, H - 196, 70, 78); Draw.vase(sr, slotX + 35, H - 190, p.heldColor, 0, time, p.heldHoly, p.heldCharged); slotX += 80; }
+            if (p.candles > 0) { sr.setColor(0, 0, 0, 0.55f); sr.rect(slotX, H - 196, 70, 78); Draw.candelabra(sr, slotX + 35, H - 186, time, true); }
             if (p.hidden >= 0) { float air = 1 - p.hideT / House.HIDE_MAX; sr.setColor(0, 0, 0, 0.55f); sr.rect(W / 2 - 150, 90, 300, 16); sr.setColor(0.5f, 0.8f, 1f, 1); sr.rect(W / 2 - 148, 92, 296 * air, 12); }
-            // off-screen pointer when he's on your floor
+            if (p.lassoed) { sr.setColor(0, 0, 0, 0.6f); sr.rect(W / 2 - 160, 180, 320, 22); sr.setColor(1f, 0.85f, 0.3f, 1); sr.rect(W / 2 - 157, 183, 314 * Math.min(1, p.mash / (float) House.MASH_NEED), 16); }
+            if (p.chargeT > 0) { sr.setColor(0, 0, 0, 0.6f); sr.rect(W / 2 - 160, 180, 320, 22); sr.setColor(1f, 0.95f, 0.6f, 1); sr.rect(W / 2 - 157, 183, 314 * (1 - p.chargeT / House.CHARGE_TIME), 16); }
+            sr.setColor(0, 0, 0, 0.5f); sr.rect(W / 2 - 330, H - 52, 660, 40);
             if (f.floor == p.floor && f.state != House.FState.DOOR && f.state != House.FState.KO) {
                 float sx = (f.x - worldCam.position.x) + W / 2;
-                if (sx < 0 || sx > W) { float ax = sx < 0 ? 24 : W - 24, dir = sx < 0 ? -1 : 1, ay = H / 2; sr.setColor(1f, 0.25f, 0.2f, 0.6f + 0.4f * MathUtils.sin(time * 10)); sr.triangle(ax + dir * 14, ay, ax - dir * 10, ay + 16, ax - dir * 10, ay - 16); }
+                if (sx < 0 || sx > W) { float arx = sx < 0 ? 24 : W - 24, dir = sx < 0 ? -1 : 1, ary = H / 2; sr.setColor(1f, 0.25f, 0.2f, 0.6f + 0.4f * MathUtils.sin(time * 10)); sr.triangle(arx + dir * 14, ary, arx - dir * 10, ary + 16, arx - dir * 10, ary - 16); }
             }
         });
         batch.setProjectionMatrix(uiCam.combined); batch.begin();
-        for (int i = 0; i < House.LIVES; i++) {
+        for (int i = 0; i < Math.max(House.LIVES, p.lives); i++) {
             batch.setColor(1, 1, 1, i < p.lives ? 1 : 0.2f);
             batch.draw(face, 16 + i * 40, H - 70, 34, 50);
         }
         batch.setColor(Color.WHITE);
         f18.setColor(Color.WHITE);
         f18.draw(batch, p.screamCd <= 0 ? "SCREAM READY (SHIFT)" : "catching your breath...", 222, H - 92);
+        if (p.candles > 0) f18.draw(batch, "x" + p.candles, (p.holding ? 96 : 16) + 52, H - 120);
+        f26.setColor(1f, 0.92f, 0.65f, 1);
+        f26.draw(batch, objective(h), W / 2 - 330, H - 20, 660, Align.center, false);
         f26.setColor(Color.WHITE);
         f26.draw(batch, fmt(h.time), W - 216, H - 20, 200, Align.right, false);
         f18.setColor(1f, 0.85f, 0.3f, 1);
-        f18.draw(batch, "Bonks on St Francis: " + f.hits, W - 316, H - 64, 300, Align.right, false);
+        f18.draw(batch, (endless ? "ROUND " + round + "   " : "NIGHT " + storyNight + "   ") + "Bonks: " + f.hits, W - 416, H - 64, 400, Align.right, false);
         f18.setColor(0.85f, 0.8f, 0.95f, 1);
-        f18.draw(batch, "you: " + FLOOR_NAMES[p.floor] + "    him: " + (f.state == House.FState.DOOR ? "in a doorway" : FLOOR_NAMES[f.floor]) + (p.hidden >= 0 ? (f.sawHide >= 0 ? "  (he saw you)" : "  (searching)") : ""),
-                W - 516, 140, 500, Align.right, false);
-        if (p.hidden >= 0) text(f18, "Hiding. Press W to come out.", W / 2, 135, Color.WHITE);
+        f18.draw(batch, "you: " + nm[p.floor] + "    him: " + (f.state == House.FState.DOOR ? "in a doorway" : nm[f.floor]) + (p.hidden >= 0 ? (f.sawHide >= 0 ? "  (he saw you)" : "  (searching)") : ""),
+                W - 516, my + mh + 26, 500, Align.right, false);
+        if (h.night.bells && h.bellT < House.BELL_WARN && h.state == House.State.PLAY) { f26.setColor(1f, 0.85f, 0.4f, 1); f26.draw(batch, "BELLS IN " + (int) Math.ceil(h.bellT) + "... hold S on the top floors", 0, 240, W, Align.center, false); }
+        if (p.hidden >= 0) { f18.setColor(Color.WHITE); f18.draw(batch, "Hiding. Press W to come out.", 0, 135, W, Align.center, false); }
+        if (p.chargeT > 0) { f18.setColor(Color.WHITE); f18.draw(batch, "Blessing the vase... don't move", 0, 225, W, Align.center, false); }
         if (hintT > 0 && h.state != House.State.WON) {
             f18.setColor(0.9f, 0.9f, 1f, Math.min(1, hintT));
-            f18.draw(batch, "A/D run   SPACE jump   S duck   W door/wardrobe   J throw vase   SHIFT scream\nOne vase holds the Holy Ghost. Hit him with it to win.", W / 2 - 500, 70, 1000, Align.center, false);
+            f18.draw(batch, "A/D run   SPACE jump   S duck   W door / wardrobe / altar\nJ throw vase   F swing candelabra   SHIFT scream\nFind 3 clues, grab the glowing vase, bless it at the altar, hit him with it.", 20, 96, W - 360, Align.center, true);
         }
-        if (bannerT > 0) {
+        if (introCardT > 0 && h.state == House.State.INTRO) {
+            float a = Math.min(1, introCardT * 2);
+            f46.setColor(1f, 0.85f, 0.3f, a);
+            f46.draw(batch, h.night.title, 0, H / 2 + 120, W, Align.center, false);
+            f26.setColor(0.95f, 0.92f, 1f, a);
+            f26.draw(batch, h.night.intro, W / 2 - 500, H / 2 + 50, 1000, Align.center, true);
+        } else if (bannerT > 0) {
+            f46.getData().setScale(banner.length() > 34 ? 0.7f : 1f);
             f46.setColor(bannerColor.r, bannerColor.g, bannerColor.b, MathUtils.clamp(bannerT * 2, 0, 1));
-            f46.draw(batch, banner, 0, H - 140, W, Align.center, true);
+            f46.draw(batch, banner, W / 2 - 600, H - 120, 1200, Align.center, true);
+            f46.getData().setScale(1f);
         }
         batch.end();
     }
 
     // ======================= tiny immediate-mode UI =======================
-    boolean button(String label, float x, float y, float w, float h) {
-        Btn b = new Btn(); b.label = label; b.x = x; b.y = y; b.w = w; b.h = h;
-        b.hover = mouse.x >= x && mouse.x <= x + w && mouse.y >= y && mouse.y <= y + h;
+    boolean button(String label, float x, float y, float w, float h) { return button(label, x, y, w, h, true); }
+
+    boolean button(String label, float x, float y, float w, float h, boolean enabled) {
+        Btn b = new Btn(); b.label = label; b.x = x; b.y = y; b.w = w; b.h = h; b.enabled = enabled;
+        b.hover = enabled && mouse.x >= x && mouse.x <= x + w && mouse.y >= y && mouse.y <= y + h;
         btns.add(b);
         return b.hover && Gdx.input.justTouched();
     }
@@ -590,14 +852,16 @@ public class HolyGhosted extends ApplicationAdapter {
         ui(() -> {
             for (Btn b : btns) {
                 sr.setColor(0, 0, 0, 0.5f); sr.rect(b.x + 4, b.y - 4, b.w, b.h);
-                sr.setColor(b.hover ? new Color(0.95f, 0.75f, 0.25f, 1) : new Color(0.35f, 0.18f, 0.4f, 1)); sr.rect(b.x, b.y, b.w, b.h);
+                if (!b.enabled) sr.setColor(0.2f, 0.18f, 0.22f, 1);
+                else sr.setColor(b.hover ? new Color(0.95f, 0.75f, 0.25f, 1) : new Color(0.35f, 0.18f, 0.4f, 1));
+                sr.rect(b.x, b.y, b.w, b.h);
                 sr.setColor(b.hover ? new Color(1f, 0.9f, 0.5f, 1) : new Color(0.5f, 0.3f, 0.55f, 1)); sr.rect(b.x, b.y + b.h - 4, b.w, 4);
             }
         });
         batch.setProjectionMatrix(uiCam.combined); batch.begin();
         for (Btn b : btns) {
             BitmapFont font = b.h >= 44 ? f26 : f18;
-            font.setColor(b.hover ? new Color(0.15f, 0.05f, 0.1f, 1) : Color.WHITE);
+            font.setColor(!b.enabled ? new Color(0.5f, 0.5f, 0.55f, 1) : b.hover ? new Color(0.15f, 0.05f, 0.1f, 1) : Color.WHITE);
             gl.setText(font, b.label);
             font.draw(batch, b.label, b.x, b.y + b.h / 2 + gl.height / 2, b.w, Align.center, false);
         }
@@ -611,7 +875,7 @@ public class HolyGhosted extends ApplicationAdapter {
 
     void text(BitmapFont font, String s, float cx, float y, Color c) {
         batch.setProjectionMatrix(uiCam.combined); batch.begin();
-        font.setColor(c); font.draw(batch, s, cx - 500, y, 1000, Align.center, false);
+        font.setColor(c); font.draw(batch, s, cx - 600, y, 1200, Align.center, false);
         batch.end();
     }
 
@@ -621,7 +885,8 @@ public class HolyGhosted extends ApplicationAdapter {
 
     @Override public void dispose() {
         save.flush();
-        batch.dispose(); sr.dispose(); face.dispose(); vignette.dispose();
+        batch.dispose(); sr.dispose(); face.dispose(); moatFace.dispose(); vignette.dispose(); lightDot.dispose();
+        if (lightFbo != null) lightFbo.dispose();
         f18.dispose(); f26.dispose(); f46.dispose(); f110.dispose();
     }
 }

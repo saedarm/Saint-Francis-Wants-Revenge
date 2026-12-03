@@ -9,7 +9,9 @@ import java.util.Map;
 /** Loads every wav in sfx/, plays with distance falloff + pan, throttles repeats, survives no audio device. */
 public class Sfx {
     static final String[] NAMES = {"step", "jump", "land", "duck", "throw", "shatter", "bonk", "dizzy", "pickup", "holy", "glow",
-            "door", "slam", "wardrobe", "book", "smack", "faceplant", "thunder", "caught", "scream", "francis", "francis_grunt", "win", "lose", "click"};
+            "door", "slam", "wardrobe", "book", "smack", "faceplant", "thunder", "caught", "scream", "francis", "francis_grunt", "win", "lose", "click",
+            "knock", "candle_out", "bell", "bell_warn", "barrel", "barrel_smash", "swing", "clang", "whip", "mash", "clue", "charge", "locked",
+            "title_smash", "engine", "rain", "rip", "gasp", "moat", "escape", "stinger"};
     final Map<String, Sound> sounds = new HashMap<>();
     final Map<String, Long> last = new HashMap<>();
     Music menu, chase, current;
@@ -56,6 +58,14 @@ public class Sfx {
         }
         current.setVolume(musicVol);
     }
+
+    public long loop(String name, float vol) {
+        Sound s = sounds.get(name);
+        if (s == null || sfxVol <= 0) return -1;
+        try { return s.loop(vol * sfxVol); } catch (Throwable t) { return -1; }
+    }
+
+    public void stop(String name) { Sound s = sounds.get(name); if (s != null) try { s.stop(); } catch (Throwable ignored) { } }
 
     public void stopMusic() { if (current != null) current.stop(); current = null; }
 }

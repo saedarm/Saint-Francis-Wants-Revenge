@@ -12,7 +12,7 @@ run {
     if (System.getProperty('os.name').toLowerCase().contains('mac')) jvmArgs += '-XstartOnFirstThread'
 }
 tasks.register('dist', Jar) {
-    archiveFileName = 'HolyGhosted.jar'
+    archiveFileName = 'StFrancisRevenge.jar'
     manifest { attributes 'Main-Class': application.mainClass.get() }
     from sourceSets.main.output
     from { configurations.runtimeClasspath.collect { it.isDirectory() ? it : zipTree(it) } }

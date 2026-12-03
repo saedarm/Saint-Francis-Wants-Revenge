@@ -7,12 +7,12 @@ if not defined JAVA_HOME if exist "C:\Program Files\Android\Android Studio\jbr\b
   set "JAVA_HOME=C:\Program Files\Android\Android Studio\jbr"
   set "JAVA=C:\Program Files\Android\Android Studio\jbr\bin\java"
 )
-if not exist "lwjgl3\build\libs\HolyGhosted.jar" (
-  echo Building Holy Ghosted the first time, give it a minute...
+if not exist "lwjgl3\build\libs\StFrancisRevenge.jar" (
+  echo Building St Francis Revenge the first time, give it a minute...
   call gradlew.bat lwjgl3:dist
   if errorlevel 1 goto fail
 )
-"%JAVA%" -jar lwjgl3\build\libs\HolyGhosted.jar %*
+"%JAVA%" -jar lwjgl3\build\libs\StFrancisRevenge.jar %*
 if errorlevel 1 goto fail
 goto :eof
 :fail

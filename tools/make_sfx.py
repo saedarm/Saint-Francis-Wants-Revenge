@@ -115,6 +115,48 @@ save("lose", np.concatenate([np.sin(2 * np.pi * f * t(0.3)) * env(int(SR * 0.3),
 save("click", np.sin(2 * np.pi * 1200 * t(0.03)) * env(int(SR * 0.03), 0.001, 0.02), gain=0.3)
 
 
+# --- story / new mechanics ---
+knock = np.zeros(int(SR * 1.0))
+for k in range(3):
+    place_at = int(SR * (0.05 + k * 0.28))
+    kk = lowpass(noise(0.09), 0.12) * np.exp(-t(0.09) * 40) + 0.6 * np.sin(2 * np.pi * 140 * t(0.09)) * np.exp(-t(0.09) * 30)
+    knock[place_at:place_at + len(kk)] += kk
+save("knock", knock, gain=0.9)
+save("candle_out", lowpass(noise(0.5), 0.15) * np.exp(-t(0.5) * 6) * np.sin(np.linspace(0, np.pi, int(SR * 0.5))), gain=0.6)
+bd = 3.0
+bell = sum(a * np.sin(2 * np.pi * f * t(bd)) * np.exp(-t(bd) * d) for f, a, d in ((110, 1, 0.9), (220, 0.6, 1.2), (264, 0.5, 1.5), (330, 0.35, 2), (441, 0.3, 2.5), (587, 0.2, 3)))
+save("bell", bell * env(int(SR * bd), 0.002, 0.5), gain=0.95)
+save("bell_warn", np.sin(2 * np.pi * 1760 * t(0.6)) * np.exp(-t(0.6) * 6) + 0.5 * np.sin(2 * np.pi * 2640 * t(0.6)) * np.exp(-t(0.6) * 8), gain=0.4)
+save("barrel", lowpass(noise(0.6), 0.05) * (0.6 + 0.4 * np.sin(2 * np.pi * 9 * t(0.6))) * env(int(SR * 0.6), 0.05, 0.2), gain=0.7)
+save("barrel_smash", np.concatenate([lowpass(noise(0.3), 0.1) * np.exp(-t(0.3) * 9), 0.3 * lowpass(noise(0.2), 0.3) * np.exp(-t(0.2) * 12)]), gain=0.9)
+swing = lowpass(noise(0.22), 0.5) * np.sin(np.linspace(0, np.pi, int(SR * 0.22))) ** 2
+save("swing", swing, gain=0.6)
+clang = sum(np.sin(2 * np.pi * f * t(0.7)) * np.exp(-t(0.7) * d) for f, d in ((523, 5), (1187, 7), (1876, 9), (2650, 12)))
+save("clang", clang + lowpass(noise(0.7), 0.3) * np.exp(-t(0.7) * 30), gain=0.85)
+save("whip", np.concatenate([lowpass(noise(0.15), 0.4) * np.linspace(0, 1, int(SR * 0.15)) ** 3, noise(0.04) * np.exp(-t(0.04) * 60)]), gain=0.8)
+save("mash", np.sin(2 * np.pi * 660 * t(0.04)) * env(int(SR * 0.04), 0.001, 0.03), gain=0.3)
+save("clue", np.concatenate([np.sin(2 * np.pi * f * t(0.1)) * env(int(SR * 0.1), 0.002, 0.06) for f in (784, 988, 1175, 1568)]), gain=0.5)
+cd = 1.6
+save("charge", np.sin(2 * np.pi * np.cumsum(np.linspace(300, 1200, int(SR * cd))) / SR) * np.linspace(0.2, 1, int(SR * cd)) * (1 + 0.3 * np.sin(2 * np.pi * 12 * t(cd))), gain=0.45)
+save("locked", np.concatenate([lowpass(noise(0.12), 0.08) * np.exp(-t(0.12) * 20), 0.5 * voice([120], [0.25], ["uh"], rough=0.2)]), gain=0.6)
+smash = lowpass(noise(1.8), 0.05) * np.exp(-t(1.8) * 2.5) + 0.8 * sweep(90, 30, 1.8) * np.exp(-t(1.8) * 2) + 0.4 * noise(1.8) * np.exp(-t(1.8) * 14)
+save("title_smash", smash, gain=0.95)
+eng = (np.sign(np.sin(2 * np.pi * np.cumsum(30 + 10 * np.sin(2 * np.pi * 3 * t(2.2)) * np.linspace(1, 0.2, int(SR * 2.2))) / SR)) * 0.5 + lowpass(noise(2.2), 0.1)) * np.linspace(1, 0.2, int(SR * 2.2))
+for k in range(3):  # sputter coughs at the end
+    place_at = int(SR * (1.4 + k * 0.22)); c = noise(0.08) * np.exp(-t(0.08) * 30); eng[place_at:place_at + len(c)] += 1.5 * c
+save("engine", lowpass(eng, 0.3), gain=0.7)
+save("rain", lowpass(noise(3.0), 0.5) * 0.6 + 0.4 * (rng.uniform(0, 1, int(SR * 3.0)) > 0.9985) * noise(3.0), gain=0.35)
+save("rip", noise(0.45) * (np.sin(2 * np.pi * 38 * t(0.45)) > 0) * env(int(SR * 0.45), 0.01, 0.1), gain=0.7)
+save("gasp", voice([300, 520], [0.12, 0.35], ["uh", "a"], vib=8, vibdepth=0.05, rough=0.5), gain=0.7)
+moat = voice([140, 160, 150, 130, 0.1, 170, 150, 140, 160, 120, 0.1, 180, 200, 150],
+             [0.12, 0.12, 0.14, 0.18, 0.06, 0.12, 0.12, 0.14, 0.12, 0.2, 0.06, 0.14, 0.16, 0.4],
+             ["a", "i", "o", "uh", "uh", "e", "a", "uh", "i", "o", "uh", "e", "a", "u"], vib=6, vibdepth=0.03, rough=0.1)
+save("moat", moat, gain=0.8)
+save("escape", sweep(200, 1400, 0.9) * env(int(SR * 0.9), 0.01, 0.3) + 0.4 * lowpass(noise(0.9), 0.4) * np.linspace(1, 0, int(SR * 0.9)), gain=0.7)
+save("stinger", np.concatenate([organ_hit(f) for f in (196, 185, 174.6)]) if False else np.concatenate([
+    sum(np.sin(2 * np.pi * f * m * t(0.35)) * a for m, a in ((1, 1), (2, 0.5), (3, 0.3))) * env(int(SR * 0.35), 0.005, 0.1) for f in (220, 207.7, 196, 98)]), gain=0.8)
+
+
 # --- music ---
 def organ(f, d):
     tt = t(d)
