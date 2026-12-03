@@ -1,0 +1,11 @@
+apply plugin: "java-library"
+dependencies {
+    api "com.badlogicgames.gdx:gdx:$gdxVersion"
+    api "com.badlogicgames.gdx:gdx-freetype:$gdxVersion"
+}
+// headless balance run: ./gradlew core:sim -Pruns=200
+tasks.register('sim', JavaExec) {
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'com.saedarm.holyghosted.Sim'
+    args = [project.findProperty('runs') ?: '200']
+}
