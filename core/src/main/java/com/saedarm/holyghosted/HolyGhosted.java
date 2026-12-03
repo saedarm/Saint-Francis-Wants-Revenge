@@ -31,6 +31,13 @@ public class HolyGhosted extends ApplicationAdapter {
 
     static final String GAME_TITLE = "ST FRANCIS' REVENGE";
     static final String YELL = "DIDDLE DIDDLE, I WANT TO DIDDLE YOU!";
+    /** Must match YELLS in tools/make_voices.py (file yellN.wav). */
+    static final String[] LINES = {
+            YELL, "FEE, FI, FO, FUM, I SMELL A LAPSED CATHOLIC!", "REPENT! REPENT! ...FOR YOUR POSTURE!", "COME BACK! I HAVE PAMPHLETS!",
+            "SAY THREE HAIL MARYS AND HOLD STILL!", "THE COLLECTION PLATE IS COMING FOR YOU!", "THOU SHALT NOT RUN IN MY HALLWAY!",
+            "WHO ATE THE COMMUNION WAFERS?!", "YOUR SOUL IS OVERDUE!", "SIT DOWN! THIS HOMILY IS NINETY MINUTES!",
+            "I CAN SMELL YOUR SINS FROM HERE!", "BLESS YOU! BLESS YOU! BLESS YOUUUU!", "PEACE BE WITH YOU! GET BACK HERE!", "KNEEL, SINNER! KNEEL!"};
+    String yellText = YELL; int lastLine = -1; float speechUntil;
     static final String[] BONKS = {"BONK!", "SMASH!", "HAIL MARY!", "ON THE NOGGIN!", "CRACK!", "BLESS YOU!", "AMEN!"};
 
     final String[] args;
@@ -161,7 +168,7 @@ public class HolyGhosted extends ApplicationAdapter {
         autoBot = autoplay ? new Bot(0.9f, true, 3) : null;
         parts.clear(); floaters.clear(); ghostMode = 0; savedResult = false; escapeFired = false;
         acc = 0; freezeT = 0; shake = 0; redFlash = 0; yellT = 0; screamBubbleT = 0; hintT = h.night.number == 1 && !endless ? 16 : 0;
-        introCardT = 3.2f;
+        introCardT = 3.2f; lastLine = -1; speechUntil = 0;
         camPos.set(h.p.x, h.floorY(h.p.floor) + 170);
         bannerT = 0;
         screen = Screen.PLAY;
@@ -392,6 +399,7 @@ public class HolyGhosted extends ApplicationAdapter {
                     burst(e.x, wy + 150, 12, Draw.PETAL[MathUtils.random(5)], 240, false);
                     floater(BONKS[MathUtils.random(BONKS.length - 1)], e.x, wy + 220, new Color(1f, 0.9f, 0.3f, 1), f46);
                     shake = 10; freezeT = 0.07f; yellT = 0;
+                    if (MathUtils.randomBoolean(0.5f)) say("bark_bonk", "MY HALO!", true);
                 }
                 case House.E_HOLY_HIT -> {
                     sfxAt("shatter", 1, e.floor, e.x); sfx.play("holy", 1, 0); sfx.play("thunder", 0.8f, 0);
@@ -427,6 +435,7 @@ public class HolyGhosted extends ApplicationAdapter {
                 case House.E_CHARGED -> {
                     sfx.play("holy", 0.8f, 0); flash = 0.5f; sparkle(e.x, wy + 140, 20);
                     showBanner("BLESSED! HIT HIM WITH IT!   (he's furious now)", new Color(1f, 0.95f, 0.6f, 1), 3f);
+                    say("bark_rage", "PUT THAT VASE DOWN, MY SON!", true);
                 }
                 case House.E_CANDLE_GET -> { sfx.play("pickup", 0.8f, 0); floater("CANDELABRA! (F to swing)", e.x, wy + 240, new Color(1f, 0.8f, 0.4f, 1), f26); }
                 case House.E_SWING -> sfx.play("swing", 0.9f, 0);
@@ -437,7 +446,7 @@ public class HolyGhosted extends ApplicationAdapter {
                 }
                 case House.E_CANDLE_BREAK -> { sfx.play("barrel_smash", 0.6f, 0); burst(e.x + p.facing * 40, wy + 90, 10, new Color(0.8f, 0.65f, 0.22f, 1), 200, true); floater("candelabra broke", e.x, wy + 200, Color.WHITE, f18); }
                 case House.E_LASSO_WIND -> { sfxAt("francis_grunt", 0.8f, e.floor, e.x); floater("ROSARY!", e.x, wy + 240, new Color(1f, 0.4f, 0.35f, 1), f26); }
-                case House.E_LASSO_HIT -> { sfx.play("whip", 1, 0); shake = 6; screamBubbleT = 0; }
+                case House.E_LASSO_HIT -> { sfx.play("whip", 1, 0); shake = 6; screamBubbleT = 0; say("bark_lasso", "THE ROSARY HAS YOU NOW!", true); }
                 case House.E_LASSO_FREE -> { sfx.play("whip", 0.6f, 0); floater("BROKE FREE!", e.x, wy + 220, new Color(0.5f, 1f, 0.6f, 1), f26); }
                 case House.E_LASSO_MISS -> { }
                 case House.E_MASH -> sfx.play("mash", 0.6f, 0);
@@ -459,9 +468,9 @@ public class HolyGhosted extends ApplicationAdapter {
                 }
                 case House.E_UNHIDE -> sfxAt("wardrobe", 0.8f, e.floor, e.x);
                 case House.E_CHECK -> { sfxAt("wardrobe", 1, e.floor, e.x); if (e.a == 0) floater("empty...", e.x, wy + 240, new Color(0.8f, 0.8f, 0.9f, 1), f18); }
-                case House.E_YELL -> { sfxAt("francis", 1, e.floor, e.x); yellT = 2.4f; }
+                case House.E_YELL -> randomYell();
                 case House.E_WINDUP -> { sfxAt("francis_grunt", 1, e.floor, e.x); floater("!", f.x, wy + 230, new Color(1f, 0.3f, 0.3f, 1), f46); }
-                case House.E_FACEPLANT -> { sfxAt("faceplant", 1, e.floor, e.x); dust(e.x + f.facing * 60, wy, 14); floater("FACEPLANT", e.x, wy + 120, new Color(1f, 0.7f, 0.4f, 1), f26); shake = Math.max(shake, 5); yellT = 0; }
+                case House.E_FACEPLANT -> { sfxAt("faceplant", 1, e.floor, e.x); dust(e.x + f.facing * 60, wy, 14); floater("FACEPLANT", e.x, wy + 120, new Color(1f, 0.7f, 0.4f, 1), f26); shake = Math.max(shake, 5); say("bark_faceplant", "OOF. ...AMEN.", true); }
                 case House.E_BOOK -> sfxAt("book", 0.9f, e.floor, e.x);
                 case House.E_BOOK_HIT -> { sfx.play("smack", 1, 0); floater("HYMNAL TO THE FACE", e.x, wy + 230, new Color(1f, 0.6f, 0.5f, 1), f26); shake = 6; screamBubbleT = 0; }
                 case House.E_CAUGHT -> {
@@ -473,7 +482,7 @@ public class HolyGhosted extends ApplicationAdapter {
                 case House.E_AIR -> floater("NEED AIR!", e.x, wy + 240, Color.WHITE, f26);
                 case House.E_RECOVER -> sfxAt("francis_grunt", 0.6f, e.floor, e.x);
                 case House.E_VASE_BACK -> sparkle(e.x, wy + 90, 6);
-                case House.E_LOSE -> { yellT = 3; sfxAt("francis", 1, f.floor, f.x); }
+                case House.E_LOSE -> say("yell0", YELL, true);
                 case House.E_WIN -> { if (endless) showBanner("ROUND " + round + " CLEARED", new Color(1f, 0.85f, 0.3f, 1), 3.5f); }
                 default -> { }
             }
@@ -481,6 +490,21 @@ public class HolyGhosted extends ApplicationAdapter {
     }
 
     void sfxAt(String n, float v, int floor, float x) { sfx.at(n, v, floor, x, h.p.floor, h.p.x); }
+
+    /** St Francis says something: plays the voice file and shows the bubble. force = interrupt whatever he was saying. */
+    void say(String sound, String text, boolean force) {
+        if (!force && time < speechUntil) return;
+        if (force) for (int i = 0; i < LINES.length; i++) sfx.stop("yell" + i);
+        sfxAt(sound, 1, h.f.floor, h.f.x);
+        yellText = text; yellT = 0.9f + text.length() * 0.075f; speechUntil = time + yellT;
+    }
+
+    void randomYell() {
+        int i = lastLine < 0 ? 0 : MathUtils.random(LINES.length - 1);
+        if (i == lastLine) i = (i + 1) % LINES.length;
+        lastLine = i;
+        say("yell" + i, LINES[i], false);
+    }
 
     void showBanner(String s, Color c, float t) { banner = s; bannerColor.set(c); bannerT = t; }
 
@@ -533,7 +557,7 @@ public class HolyGhosted extends ApplicationAdapter {
         }
         if (h.f.state == House.FState.CHASE && (fStepT -= dt) <= 0) { fStepT = 0.3f; sfxAt("step", 0.6f, h.f.floor, h.f.x); }
         if (h.state == House.State.WON && !endless && storyNight < Night.STORY_NIGHTS && h.stateT > 2.2f && !escapeFired) {
-            escapeFired = true; sfxAt("escape", 1, h.f.floor, h.f.x); sfxAt("francis", 1, h.f.floor, h.f.x); yellT = 2.4f;
+            escapeFired = true; sfxAt("escape", 1, h.f.floor, h.f.x); say("bark_escape", "THIS ISN'T OVER! I'LL BE AT THE EIGHT O'CLOCK MASS!", true);
         }
     }
 
@@ -646,11 +670,11 @@ public class HolyGhosted extends ApplicationAdapter {
         boolean showScream = screamBubbleT > 0 && drawP;
         boolean showMash = p.lassoed;
         sr.begin(ShapeRenderer.ShapeType.Filled);
-        if (showYell) bubble(h, f.x, by, YELL, f26, new Color(1f, 0.95f, 0.9f, 1));
+        if (showYell) bubble(h, f.x, by, yellText, f26, new Color(1f, 0.95f, 0.9f, 1));
         if (showScream) bubble(h, p.x, h.floorY(p.floor) + p.jumpY + 200, "AAAAAAHHHH!", f26, Color.WHITE);
         sr.end();
         batch.begin();
-        if (showYell) bubbleText(h, f.x, by, YELL, f26, new Color(0.5f, 0.05f, 0.05f, 1));
+        if (showYell) bubbleText(h, f.x, by, yellText, f26, new Color(0.5f, 0.05f, 0.05f, 1));
         if (showScream) bubbleText(h, p.x, h.floorY(p.floor) + p.jumpY + 200, "AAAAAAHHHH!", f26, new Color(0.1f, 0.1f, 0.3f, 1));
         if (showMash) { f46.setColor(1f, 0.9f, 0.3f, 0.6f + 0.4f * MathUtils.sin(time * 20)); f46.draw(batch, "MASH SPACE!", p.x - 200, h.floorY(p.floor) + 300, 400, Align.center, false); }
         for (Floater fl : floaters) {

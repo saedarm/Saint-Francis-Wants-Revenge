@@ -52,10 +52,10 @@ class Scenes {
         if (t < 5.5f) sceneExterior(W, H);
         else if (t < 9.2f) sceneDoor(W, H);
         else if (t < 14.2f) sceneHall(W, H, dt);
-        else if (t < 16.3f) sceneCloseUp(true, W, H);
-        else if (t < 18.4f) sceneCloseUp(false, W, H);
+        else if (t < 17.2f) sceneCloseUp(true, W, H);
+        else if (t < 19.3f) sceneCloseUp(false, W, H);
         else sceneTitle(W, H);
-        return t > 23.5f;
+        return t > 24.4f;
     }
 
     void sceneExterior(float W, float H) {
@@ -102,11 +102,12 @@ class Scenes {
         g.sr.end();
         if (once(2, 5.9f)) g.sfx.play("knock", 1, 0);
         if (once(3, 7.4f)) g.sfx.play("door", 1, 0);
+        if (once(13, 6.6f)) g.sfx.play("hero_hello", 1, 0);
         if (t > 5.9f && t < 7.3f) {
             float j = MathUtils.sin(g.time * 50) * 3;
             text(g.f46, "KNOCK  KNOCK  KNOCK", W / 2 + j, H - 60, new Color(1f, 0.9f, 0.6f, 1));
         }
-        if (t > 6.6f && t < 7.6f) uiBubble("Hello? My car died...", W / 2 - 290, 290, g.f26, Color.WHITE, new Color(0.1f, 0.1f, 0.3f, 1));
+        if (t > 6.6f && t < 7.9f) uiBubble("Hello? My car died...", W / 2 - 290, 290, g.f26, Color.WHITE, new Color(0.1f, 0.1f, 0.3f, 1));
     }
 
     void sceneHall(float W, float H, float dt) {
@@ -142,7 +143,7 @@ class Scenes {
             worldShot(cut.f.x + 4, 150, 0.4f);
             uiBubble("ST FRANCIS: " + HolyGhosted.YELL, W / 2, H - 70, g.f26, new Color(1f, 0.95f, 0.9f, 1), new Color(0.5f, 0.05f, 0.05f, 1));
         } else {
-            if (once(9, 16.4f)) { g.sfx.play("scream", 1, 0); g.shake = 8; }
+            if (once(9, 17.3f)) { g.sfx.play("scream", 1, 0); g.shake = 8; }
             g.yellT = 0; hero.screamT = 1;
             worldShot(hero.x, 145, 0.4f);
             uiBubble("AAAAAAAAHHHHHH!", W / 2, H - 70, g.f46, Color.WHITE, new Color(0.1f, 0.1f, 0.3f, 1));
@@ -151,9 +152,9 @@ class Scenes {
     }
 
     void sceneTitle(float W, float H) {
-        if (once(10, 18.6f)) { g.sfx.play("title_smash", 1, 0); g.sfx.play("thunder", 0.8f, 0); g.shake = 22; g.flash = 1; }
-        if (once(11, 19.7f)) g.flash = 0.8f;
-        if (once(12, 20.9f)) { g.flash = 0.6f; g.sfx.play("thunder", 0.5f, 0); }
+        if (once(10, 19.5f)) { g.sfx.play("title_smash", 1, 0); g.sfx.play("thunder", 0.8f, 0); g.shake = 22; g.flash = 1; }
+        if (once(11, 20.6f)) g.flash = 0.8f;
+        if (once(12, 21.8f)) { g.flash = 0.6f; g.sfx.play("thunder", 0.5f, 0); }
         g.uiVp.apply();
         begin(g.uiCam.combined);
         g.sr.setColor(0.03f + g.flash * 0.4f, 0.02f + g.flash * 0.4f, 0.06f + g.flash * 0.5f, 1); g.sr.rect(0, 0, W, H);
@@ -164,14 +165,14 @@ class Scenes {
         }
         Draw.rain(g.sr, 0, 0, W, H, g.time);
         g.sr.end();
-        if (t >= 18.6f) {
-            float s = 3 - 2 * clamp01((t - 18.6f) / 0.22f);
+        if (t >= 19.5f) {
+            float s = 3 - 2 * clamp01((t - 19.5f) / 0.22f);
             float sx = MathUtils.random(-g.shake, g.shake), sy = MathUtils.random(-g.shake, g.shake);
             titleText(W, H / 2 + 110 + sy, 0.9f * s, new Color(1f, 0.85f, 0.3f, 1), sx);
         }
-        if (t > 19.4f) text(g.f46, Night.story(1).title, W / 2, H / 2 - 30, new Color(1, 1, 1, clamp01((t - 19.4f) * 2)));
-        if (t > 20.3f) text(g.f26, "Find 3 clues. Grab the glowing vase. Bless it at the altar. Hit him with it.", W / 2, H / 2 - 100, new Color(0.9f, 0.88f, 1f, clamp01((t - 20.3f) * 2)));
-        if (t > 21.3f && (int) (g.time * 2) % 2 == 0) text(g.f18, "press any key", W / 2, 80, new Color(0.8f, 0.8f, 0.9f, 1));
+        if (t > 20.3f) text(g.f46, Night.story(1).title, W / 2, H / 2 - 30, new Color(1, 1, 1, clamp01((t - 20.3f) * 2)));
+        if (t > 21.2f) text(g.f26, "Find 3 clues. Grab the glowing vase. Bless it at the altar. Hit him with it.", W / 2, H / 2 - 100, new Color(0.9f, 0.88f, 1f, clamp01((t - 21.2f) * 2)));
+        if (t > 22.2f && (int) (g.time * 2) % 2 == 0) text(g.f18, "press any key", W / 2, 80, new Color(0.8f, 0.8f, 0.9f, 1));
     }
 
     // ===================== UNMASK =====================
@@ -194,6 +195,7 @@ class Scenes {
         p.screamT = t > 4.4f && t < 6.4f ? 1 : 0;
         if (t >= 3.0f) { f.state = House.FState.STUNNED; f.facing = -1; f.t = 0.5f; }
         g.yellT = 0; g.screamBubbleT = 0;
+        if (once(19, 1.8f)) g.sfx.play("hero_unmask", 1, 0);
         if (once(20, 3.0f)) g.sfx.play("francis_grunt", 1, 0);
         if (once(21, 4.3f)) { g.sfx.play("rip", 1, 0); g.shake = 10; g.burst(f.x, uh.floorY(f.floor) + 150, 14, new Color(0.9f, 0.72f, 0.56f, 1), 260, true); }
         if (once(22, 4.5f)) g.sfx.play("gasp", 1, 0);

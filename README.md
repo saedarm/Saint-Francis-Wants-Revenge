@@ -2,7 +2,7 @@
 
 ![St Francis lassoing you in the church](docs/chase.png)
 
-A Scooby-Doo style chase game in libGDX (desktop). You play the guy from the photo, his real face on a cartoon body. Your car breaks down on a stormy night, you knock on the only door for miles, and St Francis, a friar in a brown robe with a halo, chases you through four haunted nights yelling "DIDDLE DIDDLE, I WANT TO DIDDLE YOU!" You run, scream, jump over him, duck his hymnals and his rosary lasso, hide in wardrobes, throw flower vases at his head, and swing candelabras. One vase holds the Holy Ghost. Find it, bless it at the altar, and hit him with it. After the last night you pull off his mask, and it was Moat all along.
+A Scooby-Doo style chase game in libGDX (desktop). You play the guy from the photo, his real face on a cartoon body. Your car breaks down on a stormy night, you knock on the only door for miles, and St Francis, a friar in a brown robe with a halo, chases you through four haunted nights yelling "DIDDLE DIDDLE, I WANT TO DIDDLE YOU!" (and a dozen other things a deranged friar might yell) You run, scream, jump over him, duck his hymnals and his rosary lasso, hide in wardrobes, throw flower vases at his head, and swing candelabras. One vase holds the Holy Ghost. Find it, bless it at the altar, and hit him with it. After the last night you pull off his mask, and it was Moat all along.
 
 ## Modes
 
@@ -104,7 +104,7 @@ The numbers are the centre x, centre y, half-width and half-height of the head o
 core/      all game code
 lwjgl3/    desktop launcher + fat jar build
 assets/    sfx/ music/ fonts/ sprites/face.png sprites/moat.png
-tools/     make_sfx.py (every sound and both music loops), make_face.py (photo heads)
+tools/     make_sfx.py (sound effects + music), make_voices.py (spoken lines), make_face.py (photo heads)
 ```
 
 | File | What's in it |
@@ -123,9 +123,44 @@ tools/     make_sfx.py (every sound and both music loops), make_face.py (photo h
 
 `House.step()` never plays sound or draws. When something happens it appends an `Event` (type, a number, floor, x). `HolyGhosted.handleEvents()` reads those after each tick and turns them into sounds, shards, petals, floating text ("BONK!", "CLANG!", "HYMNAL TO THE FACE", "BARRELED"), banners (clues, the altar, the bells), speech bubbles, screen shake and freeze frames.
 
-## Sounds
+## Sounds and voices
 
-All sounds and both music loops are synthesized by `tools/make_sfx.py` (numpy + scipy), 46 effects in total. St Francis's line and Moat's line are wobbly gibberish voices with the words shown in speech bubbles. To use real recordings, save them as `assets/sfx/francis.wav`, `assets/sfx/moat.wav` or `assets/sfx/scream.wav` (or replace any other file with the same name) and rebuild.
+All sound effects and both music loops are synthesized by `tools/make_sfx.py` (numpy + scipy).
+
+The spoken lines come from `tools/make_voices.py`. It runs each line through espeak-ng, then adds a quavery vibrato, a bit of shouty distortion and a stone-church echo for St Francis. You need espeak-ng installed to regenerate them (`apt install espeak-ng`, `brew install espeak-ng`, or the Windows installer). The WAVs are already in `assets/sfx`, so you only need it if you change a line.
+
+St Francis yells a random line from this list while he chases you (one every 6–9 seconds, never the same one twice in a row). The speech bubble shows the matching text.
+
+| File | Line |
+|---|---|
+| yell0 | Diddle diddle, I want to diddle you! |
+| yell1 | Fee, fi, fo, fum, I smell a lapsed Catholic! |
+| yell2 | Repent! Repent! ...For your posture! |
+| yell3 | Come back! I have pamphlets! |
+| yell4 | Say three Hail Marys and hold still! |
+| yell5 | The collection plate is coming for you! |
+| yell6 | Thou shalt not run in my hallway! |
+| yell7 | Who ate the communion wafers?! |
+| yell8 | Your soul is overdue! |
+| yell9 | Sit down! This homily is ninety minutes! |
+| yell10 | I can smell your sins from here! |
+| yell11 | Bless you! Bless you! Bless youuuu! |
+| yell12 | Peace be with you! Get back here! |
+| yell13 | Kneel, sinner! Kneel! |
+
+He also has lines for specific moments:
+
+| File | When | Line |
+|---|---|---|
+| bark_bonk | Half the time a vase hits him | My halo! |
+| bark_faceplant | He misses a dive | Oof. ...Amen. |
+| bark_lasso | His rosary catches you | The rosary has you now! |
+| bark_rage | You bless the holy vase | Put that vase down, my son! |
+| bark_escape | Nights 1–3, he gets blasted through the ceiling | This isn't over! I'll be at the eight o'clock mass! |
+
+Moat (`moat.wav`) and the hero (`hero_hello.wav`, `hero_unmask.wav`) are voiced in the cutscenes too.
+
+To add a line: add it to `YELLS` in `tools/make_voices.py` and to `LINES` in `HolyGhosted.java` (same order), add `yellN` to the names list in `Sfx.java`, and rerun the script. To use your own recording instead, save a WAV over the file with the same name.
 
 ## Tuning constants
 
@@ -148,5 +183,4 @@ Endless, good bot: 3.4 rounds on average, best 19.
 
 - Online multiplayer
 - Android build
-- Real voice lines (drop-in wavs work, see Sounds)
 - Stairs; doors are the only way between floors

@@ -11,7 +11,9 @@ public class Sfx {
     static final String[] NAMES = {"step", "jump", "land", "duck", "throw", "shatter", "bonk", "dizzy", "pickup", "holy", "glow",
             "door", "slam", "wardrobe", "book", "smack", "faceplant", "thunder", "caught", "scream", "francis", "francis_grunt", "win", "lose", "click",
             "knock", "candle_out", "bell", "bell_warn", "barrel", "barrel_smash", "swing", "clang", "whip", "mash", "clue", "charge", "locked",
-            "title_smash", "engine", "rain", "rip", "gasp", "moat", "escape", "stinger"};
+            "title_smash", "engine", "rain", "rip", "gasp", "moat", "escape", "stinger",
+            "bark_bonk", "bark_faceplant", "bark_lasso", "bark_rage", "bark_escape", "hero_hello", "hero_unmask",
+            "yell0", "yell1", "yell2", "yell3", "yell4", "yell5", "yell6", "yell7", "yell8", "yell9", "yell10", "yell11", "yell12", "yell13"};
     final Map<String, Sound> sounds = new HashMap<>();
     final Map<String, Long> last = new HashMap<>();
     Music menu, chase, current;

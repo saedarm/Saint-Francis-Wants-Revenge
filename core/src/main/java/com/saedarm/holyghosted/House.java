@@ -508,7 +508,7 @@ public class House {
         if (p.floor != f.floor) { goToFloor(p.floor, dt); return; }
         float dx = p.x - f.x, dist = Math.abs(dx);
         f.facing = dx >= 0 ? 1 : -1;
-        if (f.yellCd <= 0 && dist < 900) { f.yellCd = 4.5f + rng.nextFloat() * 3; events.add(new Event(E_YELL, 0, f.floor, f.x)); }
+        if (f.yellCd <= 0 && dist < 900) { f.yellCd = 6.5f + rng.nextFloat() * 3; events.add(new Event(E_YELL, 0, f.floor, f.x)); }
         if (dist < LUNGE_RANGE && dist > 60 && f.lungeCd <= 0) { f.state = FState.WINDUP; f.t = 0; events.add(new Event(E_WINDUP, 0, f.floor, f.x)); return; }
         if (night.lasso && dist > LASSO_MIN && dist < LASSO_MAX && f.lassoCd <= 0) { f.state = FState.LASSO_WIND; f.t = 0; events.add(new Event(E_LASSO_WIND, 0, f.floor, f.x)); return; }
         if (night.books && dist > BOOK_MIN && dist < BOOK_MAX && f.bookCd <= 0) { f.state = FState.THROW; f.t = 0; return; }
